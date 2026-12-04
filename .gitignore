@@ -1,0 +1,73 @@
+# ============================================================
+# QuotaIsland 发布白名单
+# 策略：先排除一切，再显式放开源码/脚本/文档/必要资源。
+# 目的：杜绝本机凭据、Cookie、token、截图、工作记忆、编译产物入库。
+# ============================================================
+
+# 默认全部忽略
+*
+
+# ---- 放开的目录 ----
+!App/
+!App/*.m
+!App/*.h
+!scripts/
+!scripts/build.sh
+!scripts/measure.sh
+!scripts/wb-credentials.cjs
+!scripts/lib/
+!scripts/lib/*.cjs
+!scripts/lib/*.js
+!Resources/
+!Resources/*.png
+
+# ---- 放开的文件 ----
+!Info.plist
+!AppIcon.icns
+!README.md
+!LICENSE
+!.gitignore
+!private-config.example.json
+
+# ---- 二次排除：即便在上面目录内，这些也永不入库 ----
+# 本机私有配置（真实签名盐 / 脚本路径），只提交 example 占位
+private-config.json
+private-config.*.json
+!private-config.example.json
+
+# 任何形式的凭据 / 密钥 / Cookie
+*.pem
+*.key
+*.p12
+*auth.json
+*auth-state.json
+*cookies.json
+*token.json
+*credentials.json
+config.json
+
+# 编译产物
+dist/
+*.app/
+
+# 截图 / 图片（Resources/ 下的背景图已单独放开）
+*.png
+!Resources/frosted-bg.png
+!Resources/frosted-bg@2x.png
+*.jpg
+*.jpeg
+*.gif
+*.heic
+
+# 个人文档 / 日志 / 工作记忆
+*.docx
+*.log
+*.bak
+.workbuddy/
+output/
+
+# macOS 系统文件
+.DS_Store
+.AppleDouble
+.LSOverride
+._*

@@ -1,0 +1,6 @@
+{
+  "_说明": "复制本文件到 ~/Library/Application Support/QuotaIsland/private-config.json 并填入你自己的值。该文件含本机敏感配置，切勿提交到 Git。",
+  "minimaxSignSalt": "在此填入你本机 MiniMax Code 客户端的签名盐",
+  "qoderScriptPath": "在此填入你本机 Qoder Agent SDK 的 usage-fetch.mjs 绝对路径",
+  "qoderIntlScriptPath": "在此填入你本机 Qoder 国际版配额 helper 的 qi-quota-fetch.mjs 绝对路径"
+}
