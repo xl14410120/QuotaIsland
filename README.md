@@ -9,6 +9,20 @@ macOS 菜单栏应用，把多个 AI 编码工具的剩余额度/积分汇总到
 - 鼠标滚轮可横向切换来源；设置窗口可调整来源顺序、刷新间隔、背景样式。
 - 开机自启可选；运行时无 Dock 图标。
 
+## 界面预览
+
+看板默认一屏 4 栏，来源多于 4 个时用鼠标滚轮左右横滑查看。下面是真实运行截图（仅展示积分数值与临期时间）。
+
+第 1 页：WorkBuddy、WorkBuddy AI、TRAE CN、Qoder CN
+
+![看板第 1 页](docs/screenshots/dashboard-page-1.jpg)
+
+第 2 页：QuWork、MiniMax、MonkeyCode、Cursor
+
+![看板第 2 页](docs/screenshots/dashboard-page-2.jpg)
+
+状态色：剩余比例低于 15% 红色、低于 35% 橙色、其余按来源识别色。页脚右侧显示当前最早临期且有余额的来源。
+
 ## 支持的来源
 
 | 来源 | 积分/额度来源 | 凭据 |

@@ -20,6 +20,9 @@
 !scripts/lib/*.js
 !Resources/
 !Resources/*.png
+!docs/
+!docs/screenshots/
+!docs/screenshots/*.jpg
 
 # ---- 放开的文件 ----
 !Info.plist
@@ -58,6 +61,9 @@ dist/
 *.jpeg
 *.gif
 *.heic
+# README 展示用的看板截图（已确认只有积分数值，无账号/凭据）
+!docs/screenshots/dashboard-page-1.jpg
+!docs/screenshots/dashboard-page-2.jpg
 
 # 个人文档 / 日志 / 工作记忆
 *.docx
