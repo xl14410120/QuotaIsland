@@ -1,6 +1,7 @@
 #import "QIPanelView.h"
 #import "QIStore.h"
 #include <stdlib.h>
+#include <math.h>
 
 /// 系统「减弱动态效果」开启时不播放任何手感动画。
 static BOOL QIReduceMotion(void) {
@@ -116,6 +117,20 @@ static void QIDrawFittedText(NSString *text, NSRect rect, CGFloat maxSize,
                              CGFloat minSize, NSColor *color) {
     QIDrawFittedTextAligned(text, rect, maxSize, minSize, color, NSTextAlignmentRight);
 }
+/// demo 的 .row .v 用 var(--mono)，不是系统字体。EVA 维度值走这个函数，
+/// 避免系统字体的数字比 demo 更宽更粗，看起来像「大了一号」。
+static void QIDrawFittedTextMono(NSString *text, NSRect rect, CGFloat maxSize,
+                                 CGFloat minSize, NSColor *color,
+                                 NSTextAlignment align) {
+    NSFont *font = [NSFont monospacedSystemFontOfSize:minSize weight:NSFontWeightRegular];
+    for (CGFloat s = maxSize; s >= minSize; s -= 0.5) {
+        NSFont *f = [NSFont monospacedSystemFontOfSize:s weight:NSFontWeightRegular];
+        if ([text sizeWithAttributes:@{NSFontAttributeName: f}].width <= rect.size.width - 2) {
+            font = f; break;
+        }
+    }
+    QIDrawText(text, rect, font, color, align);
+}
 
 /// v1.6 乱码解码：从左到右逐位揭示，未揭示的数字用随机数字占位；
 /// 小数点 / 千分位 / 单位等非数字字符始终原样保留，长度与排版恒定。
@@ -196,6 +211,72 @@ static BOOL QIFrostedGlassEnabled(void) {
 static NSColor *QISmallInk(void) {
     return QICurrentBackgroundStyle() == QIBackgroundStyleClassicBlack
          ? QIInk3() : QISecondaryInk();
+}
+
+/// EVA 配色：与 HTML 预览 demo 的 :root 变量逐值一致。
+static NSColor *QIEvaLime(void)      { return QIColor(0xC8, 0xFF, 0x2E, 1); }
+static NSColor *QIEvaCyan(void)      { return QIColor(0x25, 0xE0, 0xD8, 1); }
+static NSColor *QIEvaAmber(void)     { return QIColor(0xFF, 0xB4, 0x27, 1); }
+static NSColor *QIEvaRed(void)       { return QIColor(0xFF, 0x3B, 0x34, 1); }
+static NSColor *QIEvaInk(void)       { return QIColor(0xE4, 0xED, 0xED, 1); }  // --ink
+static NSColor *QIEvaInk2(void)      { return QIColor(0x93, 0xA6, 0xA9, 1); }  // --ink2
+static NSColor *QIEvaInk3(void)      { return QIColor(0x5A, 0x6A, 0x6E, 1); }  // --ink3
+static NSColor *QIEvaViolet(void)    { return QIColor(0xA9, 0x7B, 0xFF, 1); }  // --violet
+/// AppKit 的亚像素抗锯齿让细笔画文字比 Chrome 同色值暗约 20%
+/// （实测 #5a6a6e 渲出 #48575b）。EVA 的 10.5px 小字用这个补偿色，
+/// 让最终像素对齐 demo，而不是让代码里的 hex 对齐 CSS。
+static NSColor *QIEvaTextInk3(void)  { return QIColor(0x6B, 0x7E, 0x83, 1); }
+
+/// demo 的 --c 按槽位固定：U-01 lime / U-02 cyan / U-03 amber / U-04 red /
+/// U-05 violet / U-06 cyan / U-07 lime / U-08 amber / U-09 cyan。
+/// 这是皮肤识别色；状态语义由底部 badge 独立承载，两者不混用。
+static NSColor *QIEvaSlotAccent(NSUInteger i) {
+    switch (i % 9) {
+        case 0: case 6:         return QIEvaLime();
+        case 1: case 5: case 8: return QIEvaCyan();
+        case 2: case 7:         return QIEvaAmber();
+        case 3:                 return QIEvaRed();
+        default:                return QIEvaViolet();
+    }
+}
+
+// EVA 垂直布局：相对 unit 顶边（y = titleH + 12 = 56），逐项对齐 HTML demo 的
+// .unit > .u-head(22) / .u-role / .u-value / .u-cap / .bar / .rows / .u-status。
+// 旧值让进度条比 demo 低 8.5pt、行距少 1pt，是「样式不像」的坐标层原因。
+static CGFloat const QIEvaRoleY     = 26.0;    // 82
+static CGFloat const QIEvaHeroY     = 46.0;    // 102
+static CGFloat const QIEvaCapY      = 84.5;    // 140.5
+static CGFloat const QIEvaBarY      = 105.5;   // 161.5
+static CGFloat const QIEvaRowsY     = 121.5;   // 177.5
+static CGFloat const QIEvaRowH      = 23.7;
+static CGFloat const QIEvaBadgeGap  = 12.0;    // .u-status margin-top
+
+/// 半透明填充必须走 source over。NSRectFill 使用 copy 合成，会把 alpha
+/// 原样写入像素：0.055 的淡虚线变纯白实线、0.32 的条纹变纯黑方块、
+/// 0.10 的 track 变实心青条 —— v1.8.13 之前 EVA 皮肤「横线太多 /
+/// 进度样式不对」的根因就在这里。
+static void QIEvaFill(NSRect r, NSColor *c) {
+    [c setFill];
+    [[NSBezierPath bezierPathWithRect:r] fill];
+}
+
+/// demo 的 .kbd / .badge：1px 实边框 + clip-path 切掉右上 / 左下角。
+/// clip 会把斜边上的线一起裁掉，因此只画 4 条直边；用 QIEvaCutPath
+/// 整体 stroke 会多出两条 demo 里没有的斜线。
+static void QIEvaClipBorder(NSRect r, CGFloat cut, NSColor *c) {
+    CGFloat l = NSMinX(r) + 0.5, t = NSMinY(r) + 0.5;
+    CGFloat rr = NSMaxX(r) - 0.5, b = NSMaxY(r) - 0.5;
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(l, t)];
+    [p lineToPoint:NSMakePoint(rr - cut, t)];
+    [p moveToPoint:NSMakePoint(rr, t + cut)];
+    [p lineToPoint:NSMakePoint(rr, b)];
+    [p lineToPoint:NSMakePoint(l + cut, b)];
+    [p moveToPoint:NSMakePoint(l, b - cut)];
+    [p lineToPoint:NSMakePoint(l, t)];
+    [c setStroke];
+    p.lineWidth = 1;
+    [p stroke];
 }
 
 /// 96pt 静态噪点贴图：整进程只生成一次，供「深色磨砂」样式使用。
@@ -348,6 +429,62 @@ static void QIDrawFrostedGlass(NSRect b) {
     [NSGraphicsContext restoreGraphicsState];
 }
 
+static NSBezierPath *QIEvaCutPath(NSRect r, CGFloat cut);  // 定义见下方，供面板外框共用
+
+/// 样式 3：EVA / NERV 终端风。与 HTML 预览 demo 同一套视觉语言：
+/// 近黑底 + 青色细网格 + CRT 扫描线 + 荧光绿角标 / 顶部高光线 + 中心绿晕。
+/// 外框按 demo 的 clip-path 切右上角 / 左下角 18pt，而非圆角。
+/// 静态绘制，无位图依赖、无定时器。视图 isFlipped=YES，NSMinY 是视觉顶边。
+static void QIDrawEVA(NSRect b) {
+    CGFloat w = NSWidth(b), h = NSHeight(b);
+    NSBezierPath *shape = QIEvaCutPath(b, 18);
+
+    [NSGraphicsContext saveGraphicsState];
+    [shape addClip];
+
+    // demo 的 .terminal 背景是纯 --panel #080d11；body 上的径向绿晕被
+    // 不透明面板完全盖住，所以这里既不做中心绿晕也不做明暗渐变，
+    // 否则整块看板会偏绿，与 demo 的蓝黑底不一致。
+    [QIColor(0x08, 0x0D, 0x11, 1) setFill];
+    [shape fill];
+
+    // demo 的 .terminal 背景是纯 --panel #080d11，body 上的网格被不透明面板
+    // 完全遮住。这里不画方格网格，只保留 .terminal::after 的 CRT 扫描线，
+    // 否则整块看板会浮出一层 demo 里没有的青绿方格。
+    // CRT 扫描线：每 4pt 一条暗线，对应 demo 的 repeating-linear-gradient。
+    NSBezierPath *scan = [NSBezierPath bezierPath];
+    for (CGFloat y = 3; y < h; y += 4) {
+        [scan moveToPoint:NSMakePoint(NSMinX(b), y)];
+        [scan lineToPoint:NSMakePoint(NSMaxX(b), y)];
+    }
+    [[NSColor colorWithCalibratedWhite:0 alpha:0.12] setStroke];
+    scan.lineWidth = 1;
+    [scan stroke];
+
+    // 荧光绿角标：左上 / 右下 L 形，对应 demo 的 .c-tl / .c-br
+    [[QIEvaLime() colorWithAlphaComponent:0.75] setStroke];
+    NSBezierPath *corner = [NSBezierPath bezierPath];
+    corner.lineWidth = 2;
+    [corner moveToPoint:NSMakePoint(6, 18)]; [corner lineToPoint:NSMakePoint(6, 6)];
+    [corner lineToPoint:NSMakePoint(18, 6)];
+    [corner moveToPoint:NSMakePoint(w - 18, h - 6)]; [corner lineToPoint:NSMakePoint(w - 6, h - 6)];
+    [corner lineToPoint:NSMakePoint(w - 6, h - 18)];
+    [corner stroke];
+
+    // 顶部高光线：标题栏底边，荧光绿向右渐隐（demo 的 .topbar::after）
+    NSGradient *hi = [[NSGradient alloc] initWithColors:@[
+        [QIEvaLime() colorWithAlphaComponent:0.85],
+        [QIEvaLime() colorWithAlphaComponent:0.0]
+    ]];
+    [hi drawInRect:NSMakeRect(0, QITitleHeight - 2, w * 0.64, 2) angle:0];
+
+    // demo 的 .terminal：1px solid var(--line) + clip-path 切右上 / 左下
+    // 18px。clip 会把斜边上的线裁掉，所以只描 4 条直边。
+    QIEvaClipBorder(b, 18, [QIEvaLime() colorWithAlphaComponent:0.16]);
+
+    [NSGraphicsContext restoreGraphicsState];
+}
+
 /// 语义优先于装饰：告急 / 缓存 / 不可用时覆盖来源识别色。
 static NSColor *QIEffectiveAccent(QIProvider *p) {
     switch (p.state) {
@@ -382,6 +519,79 @@ static void QIDrawTextVCentered(NSString *text, NSRect box, NSFont *font,
     CGFloat y = NSMidY(box) - font.ascender + font.capHeight / 2.0;
     QIDrawText(text, NSMakeRect(box.origin.x, y, box.size.width, lineH + 2),
                font, color, align);
+}
+
+// ---------------------------------------------------------------------------
+// v1.8.13 EVA 皮肤：只在 EVA 背景样式下叠加的内容层视觉。
+// 数据口径、文案、坐标尺寸、命中测试一律沿用既有逻辑，这里只加装饰绘制，
+// 所以其他三种样式逐像素不变。视图 isFlipped=YES，NSMinY 是视觉顶边。
+// ---------------------------------------------------------------------------
+
+/// NERV 六边形徽标。filled=YES 实心荧光绿 + 深色字，用在标题栏左侧。
+static void QIEvaHex(NSRect r, BOOL filled) {
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    CGFloat cx = NSMidX(r), cy = NSMidY(r);
+    CGFloat rx = NSWidth(r) * 0.5, ry = NSHeight(r) * 0.5;
+    for (int i = 0; i < 6; i++) {
+        CGFloat a = M_PI / 180.0 * (60 * i - 90);
+        NSPoint pt = NSMakePoint(cx + rx * cos(a), cy + ry * sin(a));
+        if (i == 0) [p moveToPoint:pt]; else [p lineToPoint:pt];
+    }
+    [p closePath];
+    if (filled) {
+        [QIEvaLime() setFill]; [p fill];
+    } else {
+        [[QIEvaLime() colorWithAlphaComponent:0.12] setFill]; [p fill];
+        [[QIEvaLime() colorWithAlphaComponent:0.85] setStroke]; p.lineWidth = 1; [p stroke];
+    }
+}
+
+/// 切角矩形路径：右上 / 左下切角，对应 demo 的 badge / panel clip-path。
+static NSBezierPath *QIEvaCutPath(NSRect r, CGFloat cut) {
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(NSMinX(r), NSMinY(r))];
+    [p lineToPoint:NSMakePoint(NSMaxX(r) - cut, NSMinY(r))];
+    [p lineToPoint:NSMakePoint(NSMaxX(r), NSMinY(r) + cut)];
+    [p lineToPoint:NSMakePoint(NSMaxX(r), NSMaxY(r))];
+    [p lineToPoint:NSMakePoint(NSMinX(r) + cut, NSMaxY(r))];
+    [p lineToPoint:NSMakePoint(NSMinX(r), NSMaxY(r) - cut)];
+    [p closePath];
+    return p;
+}
+
+/// 带荧光阴影的数值文字。shadowBlur 只作用于这一处绘制，绘制后立即恢复。
+static void QIEvaGlowText(NSString *text, NSRect rect, NSFont *font,
+                          NSColor *color, NSColor *glow, NSTextAlignment align) {
+    if (!text.length) return;
+    NSShadow *sh = [NSShadow new];
+    sh.shadowColor = glow ?: [color colorWithAlphaComponent:0.55];
+    sh.shadowBlurRadius = 14;                 // demo: text-shadow 0 0 14px
+    sh.shadowOffset = NSZeroSize;
+    NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
+    ps.alignment = align;
+    ps.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *attrs = @{NSFontAttributeName: font,
+                            NSForegroundColorAttributeName: color,
+                            NSParagraphStyleAttributeName: ps,
+                            NSKernAttributeName: @(-1.0)};   // demo: letter-spacing -1px
+    [NSGraphicsContext saveGraphicsState];
+    [sh set];
+    [text drawInRect:rect withAttributes:attrs];
+    [NSGraphicsContext restoreGraphicsState];
+}
+
+/// EVA 维度值配色，严格按 demo 的 .v / .hot / .warn / .dim：
+/// 默认 --ink，含「到期 / 失效 / 天数」用琥珀，失败/缺失用红，中性说明用 --ink2。
+static NSColor *QIEvaDimValueColor(NSString *label, NSString *value, NSColor *accent) {
+    if ([value containsString:@"无到期积分"] || [value containsString:@"日期不可知"] ||
+        [value containsString:@"不适用"]) return QIEvaInk2();
+    if ([value containsString:@"待续期"] || [value containsString:@"缺失"] ||
+        [value containsString:@"失效"] || [label containsString:@"会话"])
+        return QIEvaRed();
+    if ([label containsString:@"到期"] || [label containsString:@"已用"] ||
+        [value containsString:@"天后"] || [value containsString:@"积分"])
+        return QIEvaAmber();
+    return QIEvaInk();
 }
 
 /// 维度值按语义着色，避免整块看板只剩蓝白两色。
@@ -558,6 +768,15 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
 
 #pragma mark v1.6.7 Horizontal paging
 
+/// EVA 皮肤是否激活。绘制、命中区、浮层坐标共用这一个判断，避免
+/// 视觉按 demo 重排后鼠标还落在旧位置。探针 override 也要认。
+- (BOOL)evaSkinActive {
+    if (self.backgroundStyleOverride)
+        return self.backgroundStyleOverride.integerValue == 3;
+    if (self.frostedGlassOverride) return NO;
+    return QICurrentBackgroundStyle() == QIBackgroundStyleEVA;
+}
+
 - (CGFloat)columnWidth { return QIColForViewport(self.providers.count); }
 - (CGFloat)columnX:(NSUInteger)i {
     // 所有命中测试 / 到期浮层 / 拖拽插入线都基于 columnX，因此只需在这里
@@ -642,13 +861,20 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
 /// v1.7.0：圆点数量随页数变化（5 源 2 个 / 6 源 3 个），矩形本身保持不动，
 /// 3 个圆点仍落在两个箭头之间的 44pt 内。放在关闭按钮左侧，不与按钮重叠。
 - (NSRect)pageControlRect {
-    return NSMakeRect(self.bounds.size.width - QIPad - 60 - 96, 18, 84, 20);
+    CGFloat w = self.bounds.size.width;
+    // EVA：demo 的 6 枚圆点排在 ‹ 左侧，间距 9pt、直径 5pt，占 51pt。
+    if ([self evaSkinActive]) return NSMakeRect(w - 162, 18, 51, 20);
+    return NSMakeRect(w - QIPad - 60 - 96, 18, 84, 20);
 }
 - (NSRect)pageLeftRect {
+    if ([self evaSkinActive])
+        return NSMakeRect(self.bounds.size.width - 102, 18, 20, 20);
     NSRect r = [self pageControlRect];
     return NSMakeRect(NSMinX(r), NSMinY(r), 20, NSHeight(r));
 }
 - (NSRect)pageRightRect {
+    if ([self evaSkinActive])
+        return NSMakeRect(self.bounds.size.width - 72, 18, 20, 20);
     NSRect r = [self pageControlRect];
     return NSMakeRect(NSMaxX(r) - 20, NSMinY(r), 20, NSHeight(r));
 }
@@ -701,11 +927,14 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
 #pragma mark Layout helpers
 - (NSRect)refreshButtonRect {
     CGFloat w = self.bounds.size.width;
+    // EVA：demo 标题栏没有圆钮，刷新命中区收敛到 SYNC ● UNIT 09 文字带
+    // （不可见但可点），最右只留 ‹ › × 三枚切角键，右侧不再空 60pt。
+    if ([self evaSkinActive]) return NSMakeRect(w - 258, 18, 90, 20);
     return NSMakeRect(w - QIPad - 24, 16, 24, 24);
 }
-/// v1.6.5：关闭按钮在刷新钮左侧 12pt。两个命中区各外扩 6pt 后恰好相接
-/// （关闭右缘 w-QIPad-52 == 刷新左缘 w-QIPad-52），既不重叠也不留死区。
 - (NSRect)closeButtonRect {
+    if ([self evaSkinActive])
+        return NSMakeRect(self.bounds.size.width - 42, 18, 20, 20);
     return NSMakeRect(self.bounds.size.width - QIPad - 60, 16, 24, 24);
 }
 - (BOOL)closeButtonHovered { return _closeHover; }
@@ -715,7 +944,12 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
 /// 与 drawProvider 的 dims 首行保持同一坐标系（titleH + 12 + 44 + 70 + 20）。
 - (NSRect)expiryRowRectForColumn:(NSUInteger)i {
     CGFloat titleH = (self.bounds.size.width < 560) ? 62 : QITitleHeight;
-    return NSMakeRect([self columnX:i], titleH + 12 + 44 + 70 + 20,
+    // EVA 皮肤的行起点已按 demo 重排，hover 命中区必须跟着走，否则浮层
+    // 会落在上一行 / 下一行。非 EVA 保持旧坐标，其他三种皮肤逐像素不变。
+    CGFloat rowY = [self evaSkinActive]
+                 ? titleH + 12 + QIEvaRowsY + 8
+                 : titleH + 12 + 44 + 70 + 20;
+    return NSMakeRect([self columnX:i], rowY,
                       [self columnWidth], 16);
 }
 /// 浮层从到期行上方 7pt 展开，向左扩 7pt、宽度不超过列宽 +14，
@@ -868,8 +1102,8 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
     [[NSColor clearColor] setFill];
     NSRectFill(b);
 
-    // v1.6.9e：背景样式三选一，默认经典纯黑。优先级：
-    //   backgroundStyleOverride（三态探针）> frostedGlassOverride（旧二态探针）
+    // 背景样式四选一，默认经典纯黑。优先级：
+    //   backgroundStyleOverride（四态探针）> frostedGlassOverride（旧二态探针）
     //   > QICurrentBackgroundStyle()（设置窗口 / QI_THEME / 兼容旧开关）
     QIBackgroundStyle style = QICurrentBackgroundStyle();
     if (self.frostedGlassOverride) {
@@ -880,11 +1114,13 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
         NSInteger v = self.backgroundStyleOverride.integerValue;
         style = (v == 1) ? QIBackgroundStyleDarkFrost
               : (v == 2) ? QIBackgroundStyleGlass
+              : (v == 3) ? QIBackgroundStyleEVA
                          : QIBackgroundStyleClassicBlack;
     }
     switch (style) {
         case QIBackgroundStyleGlass:      QIDrawFrostedGlass(b); break;
         case QIBackgroundStyleDarkFrost:  QIDrawDarkFrost(b);    break;
+        case QIBackgroundStyleEVA:        QIDrawEVA(b);          break;
         default:                          QIDrawClassicBlack(b);  break;
     }
 
@@ -896,23 +1132,70 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
     CGFloat titleH = compact ? 62 : QITitleHeight;
 
     // ---- 标题栏 ----
-    QIDrawText(compact ? @"额度总览" : @"AI 额度总览",
-               NSMakeRect(QIPad, 16, compact ? 110 : 150, 24),
-               [NSFont systemFontOfSize:compact ? 13 : 15 weight:NSFontWeightSemibold],
-               QIInk(), NSTextAlignmentLeft);
-    if (!compact) {
-        // v1.7.6：移除标题栏「只读」徽章 —— App 从 v1.5 起就只做服务端只读，
-        // 这枚徽章是常驻的事实陈述，对用户没有任何操作含义，反而占标题位。
-        // 只读边界仍在设置与文档里说明。
-        // v1.6.9 文案去重：常态不再复述页脚的 statusLine，标题栏留白；
-        // 刷新三态（进行中 / 本次结果）仍在这里给即时反馈。
+    BOOL evaTitle = (style == QIBackgroundStyleEVA);
+    if (evaTitle) {
+        // demo 的 .nerv：28×28 六边形实心荧光绿 + 8px 等宽 "NERV"。
+        QIEvaHex(NSMakeRect(QIPad, 8, 28, 28), YES);
+        QIDrawTextVCentered(@"NERV", NSMakeRect(QIPad, 8, 28, 28),
+                            [NSFont monospacedSystemFontOfSize:8 weight:NSFontWeightBold],
+                            QIColor(0x0A, 0x0F, 0x04, 1), NSTextAlignmentCenter);
+        // demo 的 .titles：h1 与 sub 两行，h1 14px/800 字距 2px 带光晕。
+        NSRect tr = NSMakeRect(QIPad + 38, 6, 300, 18);
+        NSFont *tf = [NSFont systemFontOfSize:14 weight:NSFontWeightHeavy];
+        [NSGraphicsContext saveGraphicsState];
+        NSShadow *tg = [NSShadow new];
+        tg.shadowColor = [QIEvaLime() colorWithAlphaComponent:0.45];
+        tg.shadowBlurRadius = 8; tg.shadowOffset = NSZeroSize;
+        [tg set];
+        QIDrawText(compact ? @"额度总览" : @"AI 额度总览", tr, tf, QIEvaLime(), NSTextAlignmentLeft);
+        [NSGraphicsContext restoreGraphicsState];
         NSString *sub = [self titleStatusText];
+        NSColor *subColor = [QIEvaInk3() colorWithAlphaComponent:0.95];
         if (sub.length) {
-            NSColor *subColor = QIInk3();
-            if (_refreshBusy) subColor = QIBlue();
-            else if (_showRefreshResult) subColor = self.refreshAllLive ? QITeal() : QIOrange();
-            QIDrawText(sub, NSMakeRect(QIPad + 128, 20, 360, 18),
-                       [NSFont systemFontOfSize:10], subColor, NSTextAlignmentLeft);
+            if (_refreshBusy) subColor = QIEvaCyan();
+            else if (_showRefreshResult) subColor = self.refreshAllLive ? QIEvaCyan() : QIEvaAmber();
+        } else {
+            // v1.8.16：版本号取运行 bundle，避免写死值误导「是否真的发版」。
+            NSString *ver = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"?";
+            sub = [NSString stringWithFormat:@"QUOTA ISLAND // MAGI TERMINAL · SYS.VER %@", ver];
+        }
+        QIDrawText(sub, NSMakeRect(QIPad + 38, 24, 360, 14),
+                   [NSFont monospacedSystemFontOfSize:7.5 weight:NSFontWeightRegular],
+                   subColor, NSTextAlignmentLeft);
+        // demo 的 .sysline：SYNC ● / UNIT 09，紧贴圆点左侧，8px 等宽。
+        NSRect sr = [self pageControlRect];
+        CGFloat sysX = NSMinX(sr) - 97;   // 840pt 面板 → x=581，与 demo 一致
+        if (!compact && [self maxScrollOffset] > 0) {
+            QIDrawText(@"SYNC", NSMakeRect(sysX, 16, 30, 14),
+                       [NSFont monospacedSystemFontOfSize:8 weight:NSFontWeightRegular],
+                       QIEvaInk2(), NSTextAlignmentLeft);
+            [[QIEvaLime() colorWithAlphaComponent:0.9] setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(sysX + 34, 19, 6, 6)] fill];
+            QIDrawText(@"UNIT", NSMakeRect(sysX + 46, 16, 28, 14),
+                       [NSFont monospacedSystemFontOfSize:8 weight:NSFontWeightRegular],
+                       QIEvaInk2(), NSTextAlignmentLeft);
+            QIDrawText([NSString stringWithFormat:@"%02lu", (unsigned long)self.providers.count],
+                       NSMakeRect(sysX + 74, 16, 22, 14),
+                       [NSFont monospacedSystemFontOfSize:8 weight:NSFontWeightMedium],
+                       QIEvaLime(), NSTextAlignmentLeft);
+        }
+    } else {
+        QIDrawText(compact ? @"额度总览" : @"AI 额度总览",
+                   NSMakeRect(QIPad, 16, compact ? 110 : 150, 24),
+                   [NSFont systemFontOfSize:compact ? 13 : 15 weight:NSFontWeightSemibold],
+                   QIInk(), NSTextAlignmentLeft);
+        if (!compact) {
+            // v1.7.6：移除标题栏「只读」徽章 —— App 从 v1.5 起就只做服务端只读，
+            // 这枚徽章是常驻的事实陈述，对用户没有任何操作含义，反而占标题位。
+            // 只读边界仍在设置与文档里说明。
+            NSString *sub = [self titleStatusText];
+            if (sub.length) {
+                NSColor *subColor = QIInk3();
+                if (_refreshBusy) subColor = QIBlue();
+                else if (_showRefreshResult) subColor = self.refreshAllLive ? QITeal() : QIOrange();
+                QIDrawText(sub, NSMakeRect(QIPad + 128, 20, 360, 18),
+                           [NSFont systemFontOfSize:10], subColor, NSTextAlignmentLeft);
+            }
         }
     }
 
@@ -925,26 +1208,72 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
         NSColor *dim = [QIInk3() colorWithAlphaComponent:0.75];
         NSColor *bright = QIInk2();
         // 箭头：首 / 末页对应的方向压暗，给出明确的可操作反馈。
-        QIDrawTextVCentered(@"‹", [self pageLeftRect],
-                            [NSFont systemFontOfSize:15 weight:NSFontWeightRegular],
-                            page == 0 ? dim : bright, NSTextAlignmentCenter);
-        QIDrawTextVCentered(@"›", [self pageRightRect],
-                            [NSFont systemFontOfSize:15 weight:NSFontWeightRegular],
-                            page >= cnt - 1 ? dim : bright, NSTextAlignmentCenter);
+        // EVA 下按 demo 的 .kbd 画切角方框，尺寸沿用命中区避免改交互。
+        if (evaTitle) {
+            NSRect boxes[2] = {[self pageLeftRect], [self pageRightRect]};
+            NSString *glyphs[2] = {@"‹", @"›"};
+            BOOL active[2] = {page > 0, page < cnt - 1};
+            for (int k = 0; k < 2; k++) {
+                NSRect kb = NSInsetRect(boxes[k], 0, 0);
+                [[NSColor colorWithCalibratedWhite:1 alpha:0.02] setFill];
+                [QIEvaCutPath(kb, 4) fill];
+                // demo 的 .kbd：1px solid var(--line)（lime .16）、11px 等宽字。
+                QIEvaClipBorder(kb, 4, [QIEvaLime() colorWithAlphaComponent:0.16]);
+                QIDrawTextVCentered(glyphs[k], kb,
+                                    [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular],
+                                    active[k] ? QIEvaInk2() : QIEvaInk3(), NSTextAlignmentCenter);
+            }
+        } else {
+            QIDrawTextVCentered(@"‹", [self pageLeftRect],
+                                [NSFont systemFontOfSize:15 weight:NSFontWeightRegular],
+                                page == 0 ? dim : bright, NSTextAlignmentCenter);
+            QIDrawTextVCentered(@"›", [self pageRightRect],
+                                [NSFont systemFontOfSize:15 weight:NSFontWeightRegular],
+                                page >= cnt - 1 ? dim : bright, NSTextAlignmentCenter);
+        }
         // 圆点整体居中：2 点时 cx = mid-7 / mid+7（与旧版逐像素一致），
         // 3 点时 mid-14 / mid / mid+14，仍落在两个箭头之间的 44pt 内。
-        CGFloat firstCx = NSMidX(pc) - (cnt - 1) * 7.0;
+        CGFloat dotStep = evaTitle ? 7.0 : 14.0;
+        CGFloat firstCx = NSMidX(pc) - (cnt - 1) * dotStep / 2.0;
         for (NSUInteger i = 0; i < cnt; i++) {
-            CGFloat cx = firstCx + i * 14.0;
-            NSRect dot = NSMakeRect(cx - 3, NSMidY(pc) - 3, 6, 6);
-            [(i == page ? QIBlue() : [QIInk3() colorWithAlphaComponent:0.42]) setFill];
-            [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+            CGFloat cx = firstCx + i * dotStep;
+            NSRect dot = evaTitle
+                ? NSMakeRect(cx - 2.5, NSMidY(pc) - 2.5, 5, 5)
+                : NSMakeRect(cx - 3, NSMidY(pc) - 3, 6, 6);
+            if (evaTitle) {
+                NSColor *c = i == page ? QIEvaLime()
+                                       : [QIEvaInk3() colorWithAlphaComponent:0.55];
+                [c setFill];
+                if (i == page) {
+                    NSShadow *g = [NSShadow new];
+                    g.shadowColor = [QIEvaLime() colorWithAlphaComponent:0.9];
+                    g.shadowBlurRadius = 6; g.shadowOffset = NSZeroSize;
+                    [NSGraphicsContext saveGraphicsState]; [g set];
+                    [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+                    [NSGraphicsContext restoreGraphicsState];
+                } else {
+                    [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+                }
+            } else {
+                [(i == page ? QIBlue() : [QIInk3() colorWithAlphaComponent:0.42]) setFill];
+                [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+            }
         }
     }
 
     // v1.6.5 关闭按钮：默认只有一枚细线 ×，极淡、不抢刷新钮的视觉权重；
     // hover / 按下才浮出圆形淡底并提亮 ×。不用红色，避免「危险 / 退出」误读。
+    // EVA 皮肤按 demo 的 .kbd.x：20×20 切角方框、极淡底、红色描边与红字。
     NSRect cb = [self closeButtonRect];
+    if (evaTitle) {
+        NSRect kb = cb;   // EVA 命中区本身就是 demo 的 20×20 .kbd
+        [[NSColor colorWithCalibratedWhite:1 alpha:0.02] setFill];
+        [QIEvaCutPath(kb, 4) fill];
+        QIEvaClipBorder(kb, 4, [QIEvaRed() colorWithAlphaComponent:0.30]);
+        QIDrawTextVCentered(@"×", kb,
+                            [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular],
+                            QIEvaRed(), NSTextAlignmentCenter);
+    } else {
     CGFloat bgA = _closePressed ? 0.16 : (_closeHover ? 0.10 : 0.0);
     if (bgA > 0) {
         [[[NSColor whiteColor] colorWithAlphaComponent:bgA] setFill];
@@ -964,9 +1293,13 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
     x.lineWidth = 1.4;
     x.lineCapStyle = NSLineCapStyleRound;
     [x stroke];
+    }
 
     // 刷新圆钮：常态 / 按下 / 进行中 / 结果，四态都有明确视觉差异。
+    // EVA 皮肤的 demo 标题栏只有 ‹ › × 三枚切角键，没有圆形按钮，因此这里
+    // 不绘制圆钮；命中区仍保留，自动刷新与设置里的刷新入口不受影响。
     NSRect rb = NSOffsetRect([self refreshButtonRect], _magnetOffset.x, _magnetOffset.y);
+    if (!evaTitle) {
     NSColor *btnBG = QIBadge();
     NSColor *btnFG = QIInk2();
     if (_refreshBusy || _refreshPressed) { btnBG = QIBlue(); btnFG = QIInk(); }
@@ -995,13 +1328,14 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
                                               weight:NSFontWeightSemibold],
                             btnFG, NSTextAlignmentCenter);
     }
+    }   // !evaTitle
 
     // v1.6.1 点击涟漪：改成「扩散环 + 溢出圆钮」。旧版实心白圆 180ms 就被
     // 12pt 半径的圆钮裁满，之后只剩整块淡出；按下态亮蓝底又把白色对比度
     // 吃掉一半（实测可见度 0.56 倍），真机几乎看不见。现在环从触点扩到 20pt、
     // 画到圆钮之外，加深色衬底描边保证蓝底上也清晰；前 0.12s 在圆钮内补一层
     // 高亮作为即时按下反馈。仍是 0.55s 一次性、无常驻循环。
-    if (_rippleActive) {
+    if (_rippleActive && !evaTitle) {
         CGFloat t = MIN(1.0, _rippleProgress);
         // 前 0.10 淡入、中段保持峰值、末 0.30 淡出。线性衰减会让「环刚溢出
         // 圆钮、最该被看见」的中后期反而最暗，那正是旧版不明显的另一个原因。
@@ -1025,8 +1359,13 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
         [ringPath stroke];
     }
 
-    [QIHair() setFill];
-    NSRectFill(NSMakeRect(0, titleH - 1, w, 1));
+    if (evaTitle) {
+        QIEvaFill(NSMakeRect(0, titleH - 1, w, 1),
+                  [QIEvaLime() colorWithAlphaComponent:0.16]);
+    } else {
+        [QIHair() setFill];
+        NSRectFill(NSMakeRect(0, titleH - 1, w, 1));
+    }
 
     // ---- 列（v1.6.7：内容可横向平移，超出视口的部分一律裁掉）----
     NSUInteger n = self.providers.count;
@@ -1043,7 +1382,7 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
         [self drawProvider:self.providers[i] atX:[self columnX:i] y:titleH + 12
                      width:colW narrow:narrow
                     dimmed:(_dragging && (NSInteger)i == _dragFrom)
-                     index:i];
+                     index:i eva:(style == QIBackgroundStyleEVA)];
     }
 
     // 拖拽插入线：与列同一坐标系，必须减掉当前偏移。
@@ -1066,7 +1405,7 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
     // 不遮盖任何文字；thumb 宽度 = 视口占内容比例，位置随偏移移动，
     // 比圆点更能让用户感知「还有一张卡片在右边」。
     CGFloat maxScroll = [self maxScrollOffset];
-    if (maxScroll > 0) {
+    if (maxScroll > 0 && !evaTitle) {
         CGFloat trackX = QIPad, trackW = w - 2 * QIPad;
         CGFloat trackY = h - QIFooterHeight - 9;
         [[QITrack() colorWithAlphaComponent:0.85] setFill];
@@ -1082,24 +1421,66 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
     }
 
     // ---- 页脚 ----
-    [QIHair() setFill];
-    NSRectFill(NSMakeRect(0, h - QIFooterHeight, w, 1));
+    if (evaTitle) {
+        QIEvaFill(NSMakeRect(0, h - QIFooterHeight, w, 1),
+                  [QIEvaLime() colorWithAlphaComponent:0.16]);
+    } else {
+        [QIHair() setFill];
+        NSRectFill(NSMakeRect(0, h - QIFooterHeight, w, 1));
+    }
     // v1.6.9 文案去重：页脚左是 statusLine 的唯一落点；页脚右常态留白，
     // 不再重复标题栏那枚「只读」徽章的语义。
     BOOL hasDown = [(self.statusLine ?: @"") containsString:@"数据不可用"];
     NSString *foot = [self footerLeftText];
-    NSColor *footColor = hasDown ? QIOrange() : QISmallInk();
-    if (_refreshBusy) footColor = QIBlue();
-    else if (_showRefreshResult && self.refreshDetail.length)
-        footColor = self.refreshAllLive ? QITeal() : QIOrange();
-    QIDrawText(foot, NSMakeRect(QIPad, h - QIFooterHeight + 6, w * 0.34, 16),
-               [NSFont systemFontOfSize:10], footColor, NSTextAlignmentLeft);
     NSString *right = [self footerRightText];
-    if (right.length)
-        // v1.8.9：「最近临期」可能较长，右侧从 1/3 宽起并自适应缩字号，避免溢出。
-        QIDrawFittedText(right, NSMakeRect(w * 0.34, h - QIFooterHeight + 6,
-                                           w * 0.66 - QIPad, 16),
-                         10, 8.5, QIInk2());
+    if (evaTitle) {
+        // demo 的 .footbar：▸ HH:mm SYNC · ALL 09 UNITS ONLINE，8px 等宽。
+        // .sync b 是 --cyan（时间），右侧「最近临期 <b>…</b>」的 b 是 --lime。
+        CGFloat footY = h - QIFooterHeight + 9;
+        NSFont *footFont = [NSFont monospacedSystemFontOfSize:8 weight:NSFontWeightRegular];
+        QIDrawText(@"▸", NSMakeRect(QIPad, footY, 12, 14),
+                   [NSFont monospacedSystemFontOfSize:9 weight:NSFontWeightRegular],
+                   QIEvaCyan(), NSTextAlignmentLeft);
+        // statusLine 形如「13:41 同步」，取空格前的时间段。
+        NSString *sl = self.statusLine ?: @"";
+        NSString *sync = [[sl componentsSeparatedByString:@" "].firstObject
+                          stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (sync.length != 5) sync = nil;
+        NSString *time = sync ?: @"--:--";
+        CGFloat timeW = [time sizeWithAttributes:@{NSFontAttributeName: footFont}].width + 6;
+        QIDrawText(time, NSMakeRect(QIPad + 14, footY, timeW, 14),
+                   footFont, QIEvaCyan(), NSTextAlignmentLeft);
+        NSString *rest = [NSString stringWithFormat:@"SYNC · ALL %02lu UNITS ONLINE",
+                          (unsigned long)self.providers.count];
+        QIDrawText(rest, NSMakeRect(QIPad + 14 + timeW, footY,
+                                    w * 0.40 - 14 - timeW, 14),
+                   footFont, QIEvaInk3(), NSTextAlignmentLeft);
+        if (right.length) {
+            NSRect rr = NSMakeRect(w * 0.42, footY, w * 0.58 - QIPad, 14);
+            NSString *prefix = @"最近临期 · ";
+            NSString *detail = [right hasPrefix:prefix]
+                ? [right substringFromIndex:prefix.length] : right;
+            CGFloat dw = MIN(NSWidth(rr) - 60,
+                             [detail sizeWithAttributes:@{NSFontAttributeName: footFont}].width + 3);
+            QIDrawText(detail, NSMakeRect(NSMaxX(rr) - dw, footY, dw, 14),
+                       footFont, QIEvaLime(), NSTextAlignmentRight);
+            QIDrawText(@"最近临期 ", NSMakeRect(NSMinX(rr), footY,
+                                                NSWidth(rr) - dw, 14),
+                       footFont, QIEvaInk3(), NSTextAlignmentRight);
+        }
+    } else {
+        NSColor *footColor = hasDown ? QIOrange() : QISmallInk();
+        if (_refreshBusy) footColor = QIBlue();
+        else if (_showRefreshResult && self.refreshDetail.length)
+            footColor = self.refreshAllLive ? QITeal() : QIOrange();
+        QIDrawText(foot, NSMakeRect(QIPad, h - QIFooterHeight + 6, w * 0.34, 16),
+                   [NSFont systemFontOfSize:10], footColor, NSTextAlignmentLeft);
+        if (right.length)
+            // v1.8.9：「最近临期」可能较长，右侧从 1/3 宽起并自适应缩字号，避免溢出。
+            QIDrawFittedText(right, NSMakeRect(w * 0.34, h - QIFooterHeight + 6,
+                                               w * 0.66 - QIPad, 16),
+                             10, 8.5, QIInk2());
+    }
     // v1.6.2：浮层最后画，保证盖在列内容之上（与 demo 的 tooltip 行为一致）。
     if (_hoverExpiryCol >= 0 && _popAlpha > 0 && (NSUInteger)_hoverExpiryCol < n) {
         QIProvider *p = self.providers[(NSUInteger)_hoverExpiryCol];
@@ -1109,96 +1490,182 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
 }
 
 - (void)drawProvider:(QIProvider *)p atX:(CGFloat)x y:(CGFloat)y width:(CGFloat)w
-              narrow:(BOOL)narrow dimmed:(BOOL)dimmed index:(NSUInteger)index {
+              narrow:(BOOL)narrow dimmed:(BOOL)dimmed index:(NSUInteger)index eva:(BOOL)eva {
     CGFloat alpha = dimmed ? 0.3 : 1.0;
     CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
     CGContextSetAlpha(ctx, alpha);
 
     BOOL unavailable = (p.state == QIStateUnavailable || p.state == QIStatePending || !p.value.length);
     BOOL cached = (p.state == QIStateCached);
-    NSColor *accent = QIEffectiveAccent(p);
+    // demo 的 --c 是按槽位固定的皮肤识别色，不能沿用旧调色板按来源取值，
+    // 否则 U-01 会变蓝、U-04 会变橙。状态语义由底部 badge 独立承载。
+    NSColor *accent = eva ? QIEvaSlotAccent(index) : QIEffectiveAccent(p);
+    if (eva && unavailable)                  accent = QIEvaInk3();
+    else if (eva && cached)                  accent = QIEvaAmber();
+    else if (eva && p.state == QIStateCritical) accent = QIEvaRed();
 
-    // 顶部识别色细条：让 4 列在视觉上可区分，不靠竖线分隔。
-    NSRect strip = NSMakeRect(x, y - 10, w, 2);
-    [accent setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:strip xRadius:1 yRadius:1] fill];
+    // EVA：顶边 1px 细线，左段 38% 同色亮条 + 辉光；demo 的 .unit / .unit::before。
+    // demo 的 border-top 就在 unit 顶边 y，不是提前 10pt。
+    CGFloat stripY = eva ? y - 1 : y - 10;
+    NSRect strip = NSMakeRect(x, stripY, w, eva ? 1 : 2);
+    if (eva) {
+        [NSGraphicsContext saveGraphicsState];
+        NSShadow *glow = [NSShadow new];
+        glow.shadowColor = [accent colorWithAlphaComponent:0.75];
+        glow.shadowBlurRadius = 8; glow.shadowOffset = NSZeroSize;
+        [glow set];
+        [accent setFill]; NSRectFill(strip);
+        [NSGraphicsContext restoreGraphicsState];
+        [accent setFill];
+        NSRectFill(NSMakeRect(x, stripY, w * 0.38, 2));
+    } else {
+        [accent setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:strip xRadius:1 yRadius:1] fill];
+    }
+
+    // EVA：UNIT 编号实心荧光绿块 + 深色字，对应 demo 的 .u-code。
+    CGFloat nameDX = 0;
+    if (eva) {
+        NSString *code = [NSString stringWithFormat:@"U-%02lu", (unsigned long)(index + 1)];
+        NSRect cr = NSMakeRect(x, y + 4, 30, 14);   // .u-code 在 22px head 里垂直居中
+        [accent setFill]; NSRectFill(cr);
+        QIDrawTextVCentered(code, cr, [NSFont monospacedSystemFontOfSize:8 weight:NSFontWeightBold],
+                            QIColor(0x08, 0x0C, 0x06, 1), NSTextAlignmentCenter);
+        nameDX = 34;
+    }
 
     // 来源名 + badge（v1.5.4：字号不随列变窄而缩水）
-    QIDrawText(p.name, NSMakeRect(x, y, w - 52, 20),
-               [NSFont systemFontOfSize:narrow ? 13 : 14 weight:NSFontWeightSemibold],
-               QIInk(), NSTextAlignmentLeft);
+    QIDrawText(p.name, NSMakeRect(x + nameDX, y + (eva ? 2 : 0),
+                                  w - 52 - nameDX, eva ? 18 : 20),
+               [NSFont systemFontOfSize:narrow ? 13 : 14 weight:eva ? NSFontWeightBold : NSFontWeightSemibold],
+               eva ? QIEvaInk() : QIInk(), NSTextAlignmentLeft);
     if (p.badge.length) {
-        NSRect br = NSMakeRect(x + w - (narrow ? 44 : 48), y + 1, narrow ? 42 : 46, 17);
-        [QIBadge() setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:br xRadius:5 yRadius:5] fill];
-        QIDrawTextVCentered(p.badge, br, [NSFont systemFontOfSize:narrow ? 9 : 9.5],
-                            accent, NSTextAlignmentCenter);
+        NSRect br = NSMakeRect(x + w - (narrow ? 44 : 48), y + (eva ? 4 : 1),
+                               narrow ? 42 : 46, eva ? 14 : 17);
+        if (eva) {
+            // demo 的 .u-region：荧光描边细框、无填充、等宽 8px。
+            [[accent colorWithAlphaComponent:0.85] setStroke];
+            NSBezierPath *bp = [NSBezierPath bezierPathWithRect:NSInsetRect(br, 0.5, 0.5)];
+            bp.lineWidth = 1; [bp stroke];
+            QIDrawTextVCentered(p.badge, br, [NSFont monospacedSystemFontOfSize:8
+                                                                       weight:NSFontWeightRegular],
+                                accent, NSTextAlignmentCenter);
+        } else {
+            [QIBadge() setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:br xRadius:5 yRadius:5] fill];
+            QIDrawTextVCentered(p.badge, br, [NSFont systemFontOfSize:narrow ? 9 : 9.5],
+                                accent, NSTextAlignmentCenter);
+        }
     }
-    // 拖拽手柄（右上角六点）
-    [QIInk3() setFill];
-    for (int r = 0; r < 3; r++) for (int c = 0; c < 2; c++) {
-        NSRectFill(NSMakeRect(x + w - 16 + c * 6, y + 26 + r * 6, 2.5, 2.5));
+    // 拖拽手柄（EVA 下隐藏，demo 无此元素，横滑仍可用）
+    if (!eva) {
+        [QIInk3() setFill];
+        for (int r = 0; r < 3; r++) for (int c = 0; c < 2; c++) {
+            NSRectFill(NSMakeRect(x + w - 16 + c * 6, y + 26 + r * 6, 2.5, 2.5));
+        }
     }
-    QIDrawText(p.plan, NSMakeRect(x, y + 22, w - 60, 15),
-               [NSFont systemFontOfSize:narrow ? 9.5 : 10], QISmallInk(), NSTextAlignmentLeft);
+    QIDrawText(p.plan, NSMakeRect(x, y + (eva ? QIEvaRoleY : 22), w - 60, 15),
+               eva ? [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightRegular]
+                   : [NSFont systemFontOfSize:narrow ? 9.5 : 10],
+               eva ? QIEvaInk3() : QISmallInk(), NSTextAlignmentLeft);
 
     // 主数值 + 单位（v1.5.4）
     // 参考用户给的展开图：单位不再是角落里的小字，% 与主数值同一视觉量级，
     // 中文/长单位也放大到主数值约 0.55 倍。按「数字 + 单位」总宽自适应，
     // 列收窄后既不压没字也不截断（主数值下限 21pt）。
-    CGFloat heroY = y + 44;
+    CGFloat heroY = y + (eva ? QIEvaHeroY : 44);
     if (unavailable) {
         QIDrawText(@"数据不可用",
                    NSMakeRect(x, heroY + 4, w, 30),
                    [NSFont systemFontOfSize:narrow ? 15 : 17 weight:NSFontWeightMedium],
                    QIRose(), NSTextAlignmentLeft);
     } else {
-        CGFloat heroSize = narrow ? 28 : 34;
+        // EVA 按 demo 的 .u-value：等宽 30px/700、单位 12px/600、字距收紧。
+        CGFloat heroSize = eva ? 30 : (narrow ? 28 : 34);
         BOOL shortUnit = (p.unit.length <= 1);          // "%" 等单字符单位
-        CGFloat unitSize = shortUnit ? heroSize * 0.78 : (narrow ? 16 : 19);
-        NSFont *unitFont = [NSFont systemFontOfSize:unitSize weight:NSFontWeightMedium];
+        CGFloat unitBase = eva ? 12 : (shortUnit ? heroSize * 0.78 : (narrow ? 16 : 19));
+        NSFont *unitFont = eva
+            ? [NSFont monospacedSystemFontOfSize:unitBase weight:NSFontWeightSemibold]
+            : [NSFont systemFontOfSize:unitBase weight:NSFontWeightMedium];
         CGFloat unitW = [p.unit sizeWithAttributes:@{NSFontAttributeName: unitFont}].width + 3;
-        CGFloat gap = 6;
+        CGFloat gap = eva ? 5 : 6;
         CGFloat availNum = w - gap - unitW;
 
-        NSFont *hero = [NSFont monospacedDigitSystemFontOfSize:heroSize weight:NSFontWeightLight];
+        NSFont *hero = eva
+            ? [NSFont monospacedSystemFontOfSize:heroSize weight:NSFontWeightBold]
+            : [NSFont monospacedDigitSystemFontOfSize:heroSize weight:NSFontWeightLight];
         NSString *num = p.value;
         if (_decodeActive) num = QIDecodedText(num, _decodeProgress);   // v1.6 解码动画中间帧
-        CGFloat numW = [num sizeWithAttributes:@{NSFontAttributeName: hero}].width + 3;
+        // QIEvaGlowText 带 -1px 字距，量宽时必须扣掉，否则单位会被推远 8pt。
+        CGFloat kernAdj = eva ? MAX(0.0, (CGFloat)num.length - 1) : 0.0;
+        CGFloat numW = [num sizeWithAttributes:@{NSFontAttributeName: hero}].width + 3 - kernAdj;
         if (numW > availNum && availNum > 40) {
             heroSize = MAX(21.0, floor(heroSize * availNum / numW));
-            hero = [NSFont monospacedDigitSystemFontOfSize:heroSize weight:NSFontWeightLight];
-            numW = [num sizeWithAttributes:@{NSFontAttributeName: hero}].width + 3;
-            unitSize = shortUnit ? heroSize * 0.78 : (narrow ? 16 : 19);
-            unitFont = [NSFont systemFontOfSize:unitSize weight:NSFontWeightMedium];
-            unitW = [p.unit sizeWithAttributes:@{NSFontAttributeName: unitFont}].width + 3;
+            hero = eva ? [NSFont monospacedSystemFontOfSize:heroSize weight:NSFontWeightBold]
+                       : [NSFont monospacedDigitSystemFontOfSize:heroSize weight:NSFontWeightLight];
+            numW = [num sizeWithAttributes:@{NSFontAttributeName: hero}].width + 3 - kernAdj;
         }
         numW = MIN(numW, w);
         CGFloat numH = heroSize + 10;
-        QIDrawText(num, NSMakeRect(x, heroY, numW, numH), hero, QIInk(), NSTextAlignmentLeft);
+        NSRect numR = NSMakeRect(x, heroY, numW, numH);
+        if (eva)
+            QIEvaGlowText(num, numR, hero, QIEvaInk(),
+                          [accent colorWithAlphaComponent:0.55], NSTextAlignmentLeft);
+        else
+            QIDrawText(num, numR, hero, QIInk(), NSTextAlignmentLeft);
         // 单位垂直居中于数字高度：短单位基线贴近数字基线，长单位略下移。
         NSRect unitR = NSMakeRect(x + numW + gap, heroY + (shortUnit ? 0 : 3),
                                   MAX(unitW, w - numW - gap), numH);
         QIDrawTextVCentered(p.unit, unitR, unitFont, accent, NSTextAlignmentLeft);
     }
-    QIDrawText(p.caption, NSMakeRect(x, heroY + 46, w, 17),
-               [NSFont systemFontOfSize:narrow ? 10.5 : 11],
-               unavailable ? QIRose() : (cached ? QIOrange() : accent),
+    QIDrawText(p.caption, NSMakeRect(x, eva ? (y + QIEvaCapY) : (heroY + 46), w, 17),
+               eva ? [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightRegular]
+                   : [NSFont systemFontOfSize:narrow ? 10.5 : 11],
+               eva ? (unavailable ? QIEvaRed() : (cached ? QIEvaAmber() : accent))
+                   : (unavailable ? QIRose() : (cached ? QIOrange() : accent)),
                NSTextAlignmentLeft);
 
-    // 进度条（剩余比例）
-    CGFloat barY = heroY + 70;
-    NSRect track = NSMakeRect(x, barY, w, 7);
-    [QITrack() setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:3.5 yRadius:3.5] fill];
+    // 进度条（剩余比例）。EVA 严格按 demo：
+    //   .bar          height 6px / rgba(255,255,255,.06) / 直角
+    //   .bar i        background var(--c) / box-shadow 0 0 9px var(--c)
+    //   .bar i::after repeating-linear-gradient 90deg：0-7px 透明、7-9px 黑 .32
+    CGFloat barY = eva ? (y + QIEvaBarY) : (heroY + 70);
+    NSRect track = NSMakeRect(x, barY, w, eva ? 6 : 7);
+    if (eva) {
+        QIEvaFill(track, [NSColor colorWithCalibratedWhite:1 alpha:0.06]);
+    } else {
+        [QITrack() setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:track xRadius:3.5 yRadius:3.5] fill];
+    }
     if (!unavailable) {
         CGFloat fillW = MAX(0, MIN(w, w * p.remainPercent / 100.0));
         if (fillW > 0) {
-            [(cached ? [accent colorWithAlphaComponent:0.62] : accent) setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, barY, fillW, 7)
-                                            xRadius:3.5 yRadius:3.5] fill];
+            NSRect fillR = NSMakeRect(x, barY, fillW, NSHeight(track));
+            if (eva) {
+                // .bar 有 overflow:hidden，.bar i 的 box-shadow 被裁在条内，
+                // 不会向上下溢出光晕。这里铺纯色 + 右端 9pt 内收柔光。
+                QIEvaFill(fillR, accent);
+                CGFloat glowW = MIN(9.0, w - fillW);
+                if (glowW > 0.5) {
+                    NSGradient *g = [[NSGradient alloc] initWithColors:@[
+                        [accent colorWithAlphaComponent:0.45],
+                        [accent colorWithAlphaComponent:0.0]
+                    ]];
+                    [g drawInRect:NSMakeRect(NSMaxX(fillR), barY, glowW, 6) angle:0];
+                }
+                // 竖向暗纹（不是斜纹）：7pt 透明 / 2pt 黑 .32，周期 9pt。
+                [NSGraphicsContext saveGraphicsState];
+                [[NSBezierPath bezierPathWithRect:fillR] addClip];
+                for (CGFloat sx = x + 7; sx < NSMaxX(fillR); sx += 9)
+                    QIEvaFill(NSMakeRect(sx, barY, 2, NSHeight(fillR)),
+                              [NSColor colorWithCalibratedWhite:0 alpha:0.32]);
+                [NSGraphicsContext restoreGraphicsState];
+            } else {
+                [(cached ? [accent colorWithAlphaComponent:0.62] : accent) setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:fillR xRadius:3.5 yRadius:3.5] fill];
+            }
         }
-        if (cached) {   // 缓存态叠一层虚线轮廓，明确「非实时」
+        if (cached && !eva) {   // 缓存态叠一层虚线轮廓，明确「非实时」
             CGFloat dash[2] = {3, 3};
             NSBezierPath *d = [NSBezierPath bezierPathWithRoundedRect:track xRadius:3.5 yRadius:3.5];
             [d setLineDash:dash count:2 phase:0];
@@ -1206,47 +1673,122 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
         }
     } else {
         CGFloat dash[2] = {3, 3};
-        NSBezierPath *d = [NSBezierPath bezierPathWithRoundedRect:track xRadius:3.5 yRadius:3.5];
+        NSBezierPath *d = eva ? [NSBezierPath bezierPathWithRect:track]
+                              : [NSBezierPath bezierPathWithRoundedRect:track xRadius:3.5 yRadius:3.5];
         [d setLineDash:dash count:2 phase:0];
-        [QIRose() setStroke]; [d stroke];
+        [(eva ? QIRed() : QIRose()) setStroke]; [d stroke];
     }
 
-    // 4 组维度（v1.5.4：行距略放大吃掉底部留白；有降级说明时自动收紧一行）
-    CGFloat dy = barY + 20;
+    // 4 组维度。EVA 按 demo 的 .rows：行高 23.7、padding 4px 0、
+    // border-bottom 1px dashed rgba(255,255,255,.055)、值用等宽字体。
+    CGFloat dy = eva ? (y + QIEvaRowsY) : (barY + 20);
     BOOL hasNote = unavailable || p.showNote || (cached && p.note.length);
-    CGFloat rowH = (narrow ? 26 : 28) - (hasNote ? 2 : 0);
+    CGFloat rowH = eva ? QIEvaRowH : ((narrow ? 26 : 28) - (hasNote ? 2 : 0));
+    CGFloat textDY = eva ? 5.0 : 0.0;
     for (NSUInteger i = 0; i < 4; i++) {
         NSArray *pair = i < p.dims.count ? p.dims[i] : @[@"—", @"—"];
         NSString *lb = pair.firstObject ?: @"—";
         BOOL expiryRow = (i == 0 && p.expiry.nearest != nil);
         if (expiryRow) lb = QIExpiryLabelFor(QIExpiryTierFor(p.expiry.nearest));
         if (expiryRow && _hoverExpiryCol == (NSInteger)index) {
-            [[QIBadge() colorWithAlphaComponent:0.55] setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x - 4, dy - 2, w + 8, 20)
-                                            xRadius:4 yRadius:4] fill];
+            NSRect hr = NSMakeRect(x - 4, dy - 2, w + 8, 20);
+            if (eva) {
+                [[QIEvaLime() colorWithAlphaComponent:0.12] setFill];
+                [QIEvaCutPath(hr, 4) fill];
+            } else {
+                [[QIBadge() colorWithAlphaComponent:0.55] setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:hr xRadius:4 yRadius:4] fill];
+            }
         }
-        QIDrawText(lb, NSMakeRect(x, dy, w * 0.44, 16),
-                   [NSFont systemFontOfSize:narrow ? 10 : 10.5], QISmallInk(), NSTextAlignmentLeft);
-        NSRect valueR = NSMakeRect(x + w * 0.44, dy, w * 0.56, 16);
+        QIDrawText(lb, NSMakeRect(x, dy + textDY, w * 0.44, 16),
+                   eva ? [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular]
+                       : [NSFont systemFontOfSize:narrow ? 10 : 10.5],
+                   eva ? QIEvaTextInk3() : QISmallInk(), NSTextAlignmentLeft);
+        NSRect valueR = NSMakeRect(x + w * 0.44, dy + textDY, w * 0.56, 16);
         if (expiryRow) {
-            QIDrawFittedText([self expiryRowTextForColumn:index], valueR,
-                             narrow ? 10.5 : 11, 9.0,
-                             unavailable ? QIInk3() : [self expiryRowColorForColumn:index]);
+            if (eva) {
+                NSColor *vc = unavailable ? QIEvaInk3() : [self expiryRowColorForColumn:index];
+                // demo 的 .v 没有展开箭头，原生浮层提示的 ▸/▾ 在皮肤下收起。
+                NSString *t = [self expiryRowTextForColumn:index];
+                t = [[t stringByReplacingOccurrencesOfString:@" ▸" withString:@""]
+                            stringByReplacingOccurrencesOfString:@" ▾" withString:@""];
+                QIDrawFittedTextMono(t, valueR, 10.5, 9.0, vc, NSTextAlignmentRight);
+            } else {
+                QIDrawFittedText([self expiryRowTextForColumn:index], valueR,
+                                 narrow ? 10.5 : 11, 9.0,
+                                 unavailable ? QIInk3() : [self expiryRowColorForColumn:index]);
+            }
         } else {
-            QIDrawText(pair.count > 1 ? pair[1] : @"—", valueR,
-                       [NSFont systemFontOfSize:narrow ? 10.5 : 11],
-                       unavailable ? QIInk3() :
-                       QIDimValueColor(lb, pair.count > 1 ? pair[1] : @"—", accent),
-                       NSTextAlignmentRight);
+            NSString *val = pair.count > 1 ? pair[1] : @"—";
+            if (eva) {
+                // demo 的 .v：默认 --ink，.hot 琥珀、.warn 红、.dim --ink2。
+                NSColor *vc = unavailable ? QIEvaInk3() : QIEvaDimValueColor(lb, val, accent);
+                QIDrawFittedTextMono(val, valueR, 10.5, 9.0, vc, NSTextAlignmentRight);
+            } else {
+                QIDrawText(val, valueR, [NSFont systemFontOfSize:narrow ? 10.5 : 11],
+                           unavailable ? QIInk3() : QIDimValueColor(lb, val, accent),
+                           NSTextAlignmentRight);
+            }
+        }
+        if (eva) {
+            // .row 的 border-bottom：1px dashed rgba(255,255,255,.055)。
+            // AppKit 描边比 Chrome 的 CSS 虚线淡，实测补到 .075 才与 demo
+            // 同亮度。用 stroke（source over）而不是 NSRectFill（copy），
+            // 否则 0.055 会被写成纯白实线，就是用户指出的「多出来那么多横线」。
+            CGFloat dash[2] = {3, 3};
+            NSBezierPath *sep = [NSBezierPath bezierPath];
+            CGFloat ly = dy + rowH - 0.5;
+            [sep moveToPoint:NSMakePoint(x, ly)];
+            [sep lineToPoint:NSMakePoint(x + w, ly)];
+            [sep setLineDash:dash count:2 phase:0];
+            [[NSColor colorWithCalibratedWhite:1 alpha:0.075] setStroke];
+            sep.lineWidth = 1;
+            [sep stroke];
         }
         dy += rowH;
     }
-    if (unavailable) {
+
+    if (eva) {
+        // demo 的 .u-status：每列底部整行切角描边状态 badge，内容取自真实状态。
+        // 注意 Qoder 等来源的失效提示只在 note 里（state 仍为 OK），必须先识别告警词。
+        NSString *status = nil, *mark = nil;
+        NSColor *tint = accent;
+        NSString *note = p.note ?: @"";
+        BOOL noteCritical = ([note containsString:@"失效"] || [note containsString:@"登录"] ||
+                             [note containsString:@"续期"] || [note containsString:@"缺失"] ||
+                             [note containsString:@"过期"]);
+        if (unavailable) {
+            mark = @"✕"; tint = QIEvaRed();
+            status = note.length ? note : @"数据不可用";
+        } else if (noteCritical || p.state == QIStateCritical) {
+            mark = @"✕"; tint = QIEvaRed();
+            status = note.length ? note : @"需要处理";
+        } else if (cached) {
+            mark = @"△"; tint = QIEvaAmber();
+            status = note.length ? note : @"缓存数据";
+        } else if (p.state == QIStateWarning || (note.length && p.showNote)) {
+            mark = @"△"; tint = QIEvaAmber();
+            status = note.length ? note : @"临期监控";
+        } else {
+            mark = @"∥"; tint = accent;   // demo 的 .badge 用 var(--c) 槽位色
+            status = @"服务端直连 · OK";
+        }
+        NSString *label = [NSString stringWithFormat:@"%@ %@", mark, status];
+        NSRect sr = NSMakeRect(x, dy + QIEvaBadgeGap, w, 15);
+        if (tint == QIEvaRed()) {
+            [[tint colorWithAlphaComponent:0.07] setFill];
+            [QIEvaCutPath(sr, 4) fill];
+        }
+        QIEvaClipBorder(sr, 4, tint);
+        // demo 的 .badge：padding 2px 5px、7.5px/1.2，文字比描边下移 2px。
+        QIDrawFittedTextAligned(label,
+                                NSMakeRect(NSMinX(sr) + 4, NSMinY(sr) + 3,
+                                           NSWidth(sr) - 8, 11),
+                                7.5, 6.5, tint, NSTextAlignmentLeft);
+    } else if (unavailable) {
         QIDrawText(@"未取到本次实时值 · 不显示旧数值", NSMakeRect(x, dy + 1, w, 14),
                    [NSFont systemFontOfSize:narrow ? 9 : 9.5], QIInk3(), NSTextAlignmentLeft);
     } else if (p.note.length && (p.showNote || cached)) {
-        // v1.6.6：Qoder 的效期降级/会话临期预警在 state=OK 时也要可见。
-        // 橙色比主文案弱一档，不抢视觉，但仍能一眼看到原因和可执行的动作。
         QIDrawFittedTextAligned(p.note, NSMakeRect(x, dy + 1, w, 14),
                                 narrow ? 9 : 9.5, 8.0, QIOrange(), NSTextAlignmentLeft);
     }
@@ -1487,11 +2029,15 @@ static NSColor *QIDimValueColor(NSString *label, NSString *value, NSColor *accen
             return;
         }
         // 圆点区域也响应：按点击位置换算成最近的圆点序号，逐点直达对应页。
-        // 与绘制用同一套 firstCx / 14 间距，保证「看到哪个点就跳到哪页」。
-        NSRect pc = NSInsetRect([self pageControlRect], 18, -4);
+        // 与绘制用同一套 firstCx / step，保证「看到哪个点就跳到哪页」；
+        // EVA 皮肤圆点间距 7pt，命中区也必须跟着换成整段 51pt。
+        BOOL evaHit = [self evaSkinActive];
+        NSRect pc = evaHit ? NSInsetRect([self pageControlRect], -4, -4)
+                           : NSInsetRect([self pageControlRect], 18, -4);
         if (NSPointInRect(pt, pc)) {
-            CGFloat firstCx = NSMidX(pc) - (cnt - 1) * 7.0;
-            NSInteger hit = (NSInteger)round((pt.x - firstCx) / 14.0);
+            CGFloat dotStep = evaHit ? 7.0 : 14.0;
+            CGFloat firstCx = NSMidX(pc) - (cnt - 1) * dotStep / 2.0;
+            NSInteger hit = (NSInteger)round((pt.x - firstCx) / dotStep);
             hit = MAX(0, MIN((NSInteger)cnt - 1, hit));
             [self scrollToPage:(NSUInteger)hit animated:YES];
             return;

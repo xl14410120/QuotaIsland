@@ -15,6 +15,7 @@
 #import "QIMiniMaxWeb.h"
 #import "QIMonkeyCodeWeb.h"
 #import "QIQoderIntlWeb.h"
+#import "QITeleAgentWeb.h"   // v1.9.0：TeleAgent 积分（Cookie 直连只读）
 
 /// 打印进程自身的 CPU / 内存。task_info(mach_task_self()) 不需要特权，
 /// 因此即使宿主环境禁用 ps / top 也能拿到一手数据。
@@ -62,12 +63,13 @@ static void QICollectPopups(NSView *v, NSMutableArray<NSPopUpButton *> *out) {
 }
 
 /// v1.7.3：设置窗口的 contentView 变成 NSScrollView，控件都在 documentView 里，
-/// 探针需要递归查找。背景样式下拉框：3 项且首项是「经典纯黑」。
+/// 探针需要递归查找。背景样式下拉框：4 项且首项「经典纯黑」、末项「EVA 主题」。
 static BOOL QIFindThemePop(NSView *v) {
     if ([v isKindOfClass:[NSPopUpButton class]]) {
         NSPopUpButton *p = (NSPopUpButton *)v;
-        if (p.itemTitles.count == 3 &&
-            [p.itemTitles.firstObject isEqualToString:@"经典纯黑"]) return YES;
+        if (p.itemTitles.count == 4 &&
+            [p.itemTitles.firstObject isEqualToString:@"经典纯黑"] &&
+            [p.itemTitles.lastObject isEqualToString:@"EVA 主题"]) return YES;
     }
     for (NSView *s in v.subviews) if (QIFindThemePop(s)) return YES;
     return NO;
@@ -76,8 +78,9 @@ static BOOL QIFindThemePop(NSView *v) {
 /// v1.7.3：body 容器位置用 frame 精确匹配（v1.8.5 第 9 源：686 → 712），
 /// 不再依赖「contentView 顶层第一个多子视图节点」（顶层现在是滚动容器）。
 static NSView *_Nullable QIFindSettingsBody(NSView *v) {
+    // v1.9.0：第 10 源 TeleAgent 后 body 高度 712 → 738。
     if (fabs(v.frame.origin.x - 0) < 0.5 && fabs(v.frame.origin.y - 252) < 0.5 &&
-        fabs(v.frame.size.width - 520) < 0.5 && fabs(v.frame.size.height - 712) < 0.5 &&
+        fabs(v.frame.size.width - 520) < 0.5 && fabs(v.frame.size.height - 738) < 0.5 &&
         v.subviews.count > 10) return v;
     for (NSView *s in v.subviews) {
         NSView *hit = QIFindSettingsBody(s);
@@ -117,7 +120,7 @@ static NSView *_Nullable QIFindSettingsBody(NSView *v) {
 
 /// 自检模式：QI_PROBE=1 只跑一轮取数；=shot 额外离屏渲染 PNG；
 /// =credentials 验凭据导入；=offline 验客户端关闭时仍走服务端直连；
-/// =settings 验设置窗口无废弃控件；=theme 验背景样式三态与设置选择器；
+/// =settings 验设置窗口无废弃控件；=theme 验背景样式四态与设置选择器；
 /// =quwork 验第 6 源只读积分通道、四行维度与降级文案；
 /// =qoderstdout 验 Qoder 子进程退出码 / 空输出 / 超时看门狗 / 环境清洗 / 瞬时自愈；
 /// =scroll 验 4 栏视口下 6 源动态 3 页横滑与命中换算；
@@ -583,16 +586,18 @@ static int QIRunProbe(NSString *mode) {
         return allOK ? 0 : 1;
     }
 
-    // v1.6.9e：背景样式三态自检。默认值与优先级走纯函数（零副作用，
-    // 不写 NSUserDefaults），三态渲染走 backgroundStyleOverride。
+    // 背景样式四态自检。默认值与优先级走纯函数（零副作用，
+    // 不写 NSUserDefaults），四态渲染走 backgroundStyleOverride。
     if ([mode isEqualToString:@"theme"]) {
         printf("=== background style probe ===\n");
         BOOL defaultOK = QIResolveBackgroundStyle(nil, nil, nil, nil)
                        == QIBackgroundStyleClassicBlack;
         BOOL themeOK = QIResolveBackgroundStyle(nil, @1, nil, nil) == QIBackgroundStyleDarkFrost
                     && QIResolveBackgroundStyle(nil, @2, nil, nil) == QIBackgroundStyleGlass
+                    && QIResolveBackgroundStyle(nil, @3, nil, nil) == QIBackgroundStyleEVA
                     && QIResolveBackgroundStyle(@"dark", @2, nil, nil) == QIBackgroundStyleDarkFrost
-                    && QIResolveBackgroundStyle(@"glass", @0, nil, nil) == QIBackgroundStyleGlass;
+                    && QIResolveBackgroundStyle(@"glass", @0, nil, nil) == QIBackgroundStyleGlass
+                    && QIResolveBackgroundStyle(@"eva", @0, nil, nil) == QIBackgroundStyleEVA;
         BOOL legacyOK = QIResolveBackgroundStyle(nil, nil, nil, @YES) == QIBackgroundStyleGlass
                      && QIResolveBackgroundStyle(nil, nil, @"0", nil) == QIBackgroundStyleClassicBlack
                      && QIResolveBackgroundStyle(nil, @0, nil, @YES) == QIBackgroundStyleClassicBlack;
@@ -613,12 +618,13 @@ static int QIRunProbe(NSString *mode) {
         NSBitmapImageRep *r0 = snapStyle(0);
         NSBitmapImageRep *r1 = snapStyle(1);
         NSBitmapImageRep *r2 = snapStyle(2);
+        NSBitmapImageRep *r3 = snapStyle(3);
         tv.backgroundStyleOverride = nil;
         CGFloat sc = r0.pixelsWide / gw;
         if (sc < 1) sc = 1;
 
-        NSUInteger d01 = 0, d12 = 0, d02 = 0, total = 0;
-        CGFloat avg[3] = {0, 0, 0}, pureMin[3] = {1, 1, 1}, pureMax[3] = {0, 0, 0};
+        NSUInteger d01 = 0, d12 = 0, d02 = 0, d03 = 0, total = 0;
+        CGFloat avg[4] = {0, 0, 0, 0}, pureMin[3] = {1, 1, 1}, pureMax[3] = {0, 0, 0};
         for (CGFloat fy = 0.10; fy <= 0.93; fy += 0.16) {
             for (CGFloat fx = 0.04; fx <= 0.97; fx += 0.115) {
                 NSUInteger x = (NSUInteger)(gw * fx * sc), y = (NSUInteger)(gh * fy * sc);
@@ -626,7 +632,8 @@ static int QIRunProbe(NSString *mode) {
                 NSColor *a = [[r0 colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
                 NSColor *b = [[r1 colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
                 NSColor *c = [[r2 colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
-                if (!a || !b || !c) continue;
+                NSColor *e = [[r3 colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
+                if (!a || !b || !c || !e) continue;
                 CGFloat e01 = (CGFloat)(fabs(a.redComponent - b.redComponent)
                                       + fabs(a.greenComponent - b.greenComponent)
                                       + fabs(a.blueComponent - b.blueComponent));
@@ -636,9 +643,13 @@ static int QIRunProbe(NSString *mode) {
                 CGFloat e02 = (CGFloat)(fabs(a.redComponent - c.redComponent)
                                       + fabs(a.greenComponent - c.greenComponent)
                                       + fabs(a.blueComponent - c.blueComponent));
+                CGFloat e03 = (CGFloat)(fabs(a.redComponent - e.redComponent)
+                                      + fabs(a.greenComponent - e.greenComponent)
+                                      + fabs(a.blueComponent - e.blueComponent));
                 if (e01 > 0.012) d01++;
                 if (e12 > 0.012) d12++;
                 if (e02 > 0.012) d02++;
+                if (e03 > 0.012) d03++;
                 CGFloat l0 = (CGFloat)(0.2126 * a.redComponent + 0.7152 * a.greenComponent
                                        + 0.0722 * a.blueComponent);
                 if (l0 < 0.20) {
@@ -653,22 +664,29 @@ static int QIRunProbe(NSString *mode) {
                                     + 0.0722 * b.blueComponent);
                 avg[2] += (CGFloat)(0.2126 * c.redComponent + 0.7152 * c.greenComponent
                                     + 0.0722 * c.blueComponent);
+                avg[3] += (CGFloat)(0.2126 * e.redComponent + 0.7152 * e.greenComponent
+                                    + 0.0722 * e.blueComponent);
                 total++;
             }
         }
-        for (int i = 0; i < 3; i++) avg[i] /= (total ?: 1);
+        for (int i = 0; i < 4; i++) avg[i] /= (total ?: 1);
         CGFloat uniform = (CGFloat)((pureMax[0] - pureMin[0]) + (pureMax[1] - pureMin[1])
                                     + (pureMax[2] - pureMin[2]));
         BOOL blackUniform = uniform < 0.03;          // 经典纯黑：均匀单色，无渐变无噪点
         BOOL distinct = total > 0 && d01 * 4 >= total && d12 * 4 >= total && d02 * 3 >= total * 2;
         BOOL brightness = avg[0] < avg[1] && avg[1] < avg[2];  // 纯黑 < 磨砂 < 玻璃
-        printf("background luma black=%.3f dark=%.3f glass=%.3f uniform=%.4f\n",
-               avg[0], avg[1], avg[2], uniform);
-        printf("diff 01=%lu/%lu 12=%lu/%lu 02=%lu/%lu  uniform=%s distinct=%s\n",
+        // EVA：与纯黑有网格/晕光差异，且整体偏冷绿（绿通道高于红通道）。
+        BOOL evaDistinct = total > 0 && d03 * 4 >= total;
+        BOOL evaGreen = avg[3] > 0 && avg[3] < avg[2] + 0.08;
+        printf("background luma black=%.3f dark=%.3f glass=%.3f eva=%.3f uniform=%.4f\n",
+               avg[0], avg[1], avg[2], avg[3], uniform);
+        printf("diff 01=%lu/%lu 12=%lu/%lu 02=%lu/%lu 03=%lu/%lu  uniform=%s distinct=%s eva=%s/%s\n",
                (unsigned long)d01, (unsigned long)total,
                (unsigned long)d12, (unsigned long)total,
                (unsigned long)d02, (unsigned long)total,
-               blackUniform ? "YES" : "NO", distinct ? "YES" : "NO");
+               (unsigned long)d03, (unsigned long)total,
+               blackUniform ? "YES" : "NO", distinct ? "YES" : "NO",
+               evaDistinct ? "YES" : "NO", evaGreen ? "YES" : "NO");
 
         // 设置窗口顶部应有三项选择器，且选中项落在合法范围内。
         QIAppDelegate *sd = [QIAppDelegate new];
@@ -681,8 +699,9 @@ static int QIRunProbe(NSString *mode) {
             NSMutableArray<NSPopUpButton *> *pops = [NSMutableArray array];
             QICollectPopups(w.contentView, pops);
             for (NSPopUpButton *p in pops) {
-                if (p.itemTitles.count == 3 &&
-                    [p.itemTitles.firstObject isEqualToString:@"经典纯黑"]) {
+                if (p.itemTitles.count == 4 &&
+                    [p.itemTitles.firstObject isEqualToString:@"经典纯黑"] &&
+                    [p.itemTitles.lastObject isEqualToString:@"EVA 主题"]) {
                     popOK = YES; selected = p.indexOfSelectedItem;
                 }
             }
@@ -692,8 +711,8 @@ static int QIRunProbe(NSString *mode) {
         printf("settings_pop=%s selected=%ld classes=%s\n",
                popOK ? "YES" : "NO", (long)selected, classesOK ? "YES" : "NO");
         BOOL allOK = defaultOK && themeOK && legacyOK && blackUniform &&
-                     distinct && brightness && popOK && selected >= 0 && selected <= 2 &&
-                     classesOK;
+                     distinct && brightness && evaDistinct && evaGreen &&
+                     popOK && selected >= 0 && selected <= 3 && classesOK;
         printf("result=%s\n", allOK ? "PASS" : "FAIL");
         return allOK ? 0 : 1;
     }
@@ -868,6 +887,73 @@ static int QIRunProbe(NSString *mode) {
         BOOL pass = menuOK && failTapOK && okTapQuiet && dragQuiet && lightOK;
         printf("result=%s\n", pass ? "PASS" : "FAIL");
         return pass ? 0 : 1;
+    }
+
+    // v1.8.14：Qoder 续期必须打开浏览器；EVA badge 中心点必须能命中并触发恢复。
+    if ([mode isEqualToString:@"qoderlogin"]) {
+        printf("=== qoder relogin probe ===\n");
+        QIAppDelegate *ad = [QIAppDelegate new];
+        NSArray<NSString *> *titles = [ad contextMenuTitlesForProbe];
+        BOOL menuOK = NO;
+        for (NSString *t in titles)
+            if ([t isEqualToString:@"登录续期 Qoder 官网会话…"]) menuOK = YES;
+        NSURL *u = [QIQoderSSO reloginURL];
+        BOOL urlOK = [u.host hasSuffix:@"qoder.cn"] &&
+                     [u.path isEqualToString:@"/sso/login/aliyun"];
+        printf("menu_item=%s url=%s\n", menuOK?"YES":"NO", u.absoluteString.UTF8String ?: "-");
+
+        QIPanelView *v = [[QIPanelView alloc] initWithFrame:NSMakeRect(0, 0, 840, 342)];
+        v.backgroundStyleOverride = @3;   // EVA：用放宽后的列命中区
+        QIReloginProbeDelegate *dg = [QIReloginProbeDelegate new];
+        v.delegate = dg;
+        NSMutableArray *ps = [NSMutableArray array];
+        for (NSUInteger i = 0; i < 4; i++) {
+            QIProvider *q = [QIProvider withId:[NSString stringWithFormat:@"src%lu", (unsigned long)i]
+                                          name:[NSString stringWithFormat:@"SRC%lu", (unsigned long)i]];
+            q.state = QIStateOK;
+            [ps addObject:q];
+        }
+        QIProvider *p = [QIProvider withId:@"qoder" name:@"Qoder CN"];
+        p.state = QIStateOK;
+        p.note = @"分剩余与总余额不吻合 · 拒绝写入 · 点击登录续期";
+        p.showNote = YES;
+        p.offersRelogin = YES;
+        ps[1] = p;
+        v.providers = ps;
+
+        // 截图里 U-04 badge 文字中心：面板 (320, 50)，AppKit 左下原点。
+        NSPoint badge = NSMakePoint(320, 50);
+        NSInteger col = [v columnAtPointForProbe:badge];
+        [v simulateTapForProbe:col];
+        BOOL tapOK = col == 1 && dg.calls == 1 && [dg.lastIdentifier isEqualToString:@"qoder"];
+        printf("badge_hit=%s(%ld) relogin_tap=%s calls=%ld id=%s\n",
+               col == 1 ? "YES":"NO", (long)col, tapOK?"YES":"NO",
+               (long)dg.calls, dg.lastIdentifier.UTF8String ?: "-");
+
+        p.offersRelogin = NO;
+        v.providers = ps;
+        [v simulateTapForProbe:1];
+        BOOL quietOK = dg.calls == 1;
+        printf("no_offer_quiet=%s calls=%ld\n", quietOK?"YES":"NO", (long)dg.calls);
+
+        // v1.8.15：真正复现上次的漏修点——面板回调给出 id 后，AppDelegate 是否
+        // 真的把它路由到对应 relogin 方法。QI_TEST_RELOGIN 只验路由，不开浏览器。
+        NSURL *iu = [QIQoderIntlWeb reloginURL];
+        BOOL intlURLOK = [iu.host isEqualToString:@"qoder.com"] &&
+                         [iu.path isEqualToString:@"/users/sign-in"];
+        setenv("QI_TEST_RELOGIN", "1", 1);
+        [ad panel:nil didRequestReloginFor:@"qoder-intl"];
+        BOOL intlRouteOK = [ad.lastReloginRouteForProbe isEqualToString:@"qoder-intl"];
+        [ad panel:nil didRequestReloginFor:@"qoder"];
+        BOOL cnRouteOK = [ad.lastReloginRouteForProbe isEqualToString:@"qoder"];
+        unsetenv("QI_TEST_RELOGIN");
+        printf("intl_url=%s intl_route=%s cn_route=%s\n",
+               intlURLOK?"YES":"NO", intlRouteOK?"YES":"NO", cnRouteOK?"YES":"NO");
+
+        BOOL result = menuOK && urlOK && tapOK && quietOK &&
+                      intlURLOK && intlRouteOK && cnRouteOK;
+        printf("result=%s\n", result ? "PASS" : "FAIL");
+        return result ? 0 : 1;
     }
 
     // v1.7.0：第 6 源 QuWork。真实只读取数 + 展示契约 + 失效降级三合一。
@@ -1333,10 +1419,11 @@ static int QIRunProbe(NSString *mode) {
         // v1.6.7 / v1.7.0：第 5 源 TRAE CN、第 6 源 QuWork 都应有勾选框；
         // 且多出的一行不能把最下方输入框挤到 body 容器之外（布局回归，
         // 避免控件与底部反馈区重叠）。
-        BOOL hasTraeToggle = NO, hasQuWorkToggle = NO;
+        BOOL hasTraeToggle = NO, hasQuWorkToggle = NO, hasTeleToggle = NO;
         for (NSString *t in buttonTitles) {
             if ([t isEqualToString:@"TRAE CN"]) hasTraeToggle = YES;
             if ([t isEqualToString:@"QuWork"]) hasQuWorkToggle = YES;
+            if ([t isEqualToString:@"TeleAgent"]) hasTeleToggle = YES;
         }
         // v1.6.9e：窗口顶部新增背景样式三项下拉框；body 里那个是「刷新间隔」
         // 四项下拉，靠 itemTitles 数量与首项标题区分，不会误判。
@@ -1347,10 +1434,10 @@ static int QIRunProbe(NSString *mode) {
         NSScrollView *scroll = [w.contentView isKindOfClass:[NSScrollView class]]
                              ? (NSScrollView *)w.contentView : nil;
         NSSize docSize = scroll.documentView ? scroll.documentView.frame.size : NSZeroSize;
-        // v1.8.5：第 9 源 documentView 高度 1002 → 1028；窗口可视高仍是固定 660，
-        // 靠滚动看全，故窗口高度上限保持 976.5 不变。
+        // v1.8.5：第 9 源 documentView 高度 1002 → 1028；v1.9.0 第 10 源 → 1054；
+        // 窗口可视高仍是固定 660，靠滚动看全，故窗口高度上限保持 976.5 不变。
         BOOL scrollOK = scroll && scroll.hasVerticalScroller &&
-                        fabs(docSize.width - 520) < 1 && fabs(docSize.height - 1028) < 1 &&
+                        fabs(docSize.width - 520) < 1 && fabs(docSize.height - 1054) < 1 &&
                         w.contentView.frame.size.height <= 976.5;
         CGFloat lowestY = 9999;
         for (NSView *sv in bodyView.subviews)
@@ -1359,16 +1446,17 @@ static int QIRunProbe(NSString *mode) {
         // 真正要防的是它被挤进 root 底部的「刷新反馈」区（分隔线 y=190）。
         CGFloat lowestAbsY = lowestY + bodyView.frame.origin.y;
         BOOL layoutOK = bodyView && lowestAbsY >= 195;
-        printf("trae_toggle=%s  quwork_toggle=%s  theme_pop=%s  scroll=%s doc=%.0fx%.0f  body_controls=%lu  lowest_abs_y=%.0f  layout=%s\n",
+        printf("trae_toggle=%s  quwork_toggle=%s  teleagent_toggle=%s  theme_pop=%s  scroll=%s doc=%.0fx%.0f  body_controls=%lu  lowest_abs_y=%.0f  layout=%s\n",
                hasTraeToggle ? "PRESENT(OK)" : "MISSING(BAD)",
                hasQuWorkToggle ? "PRESENT(OK)" : "MISSING(BAD)",
+               hasTeleToggle ? "PRESENT(OK)" : "MISSING(BAD)",
                hasThemePop ? "PRESENT(OK)" : "MISSING(BAD)",
                scrollOK ? "OK" : "BAD", docSize.width, docSize.height,
                (unsigned long)bodyView.subviews.count, lowestAbsY,
                layoutOK ? "OK" : "OVERFLOW(BAD)");
         NSString *settingsShot = NSProcessInfo.processInfo.environment[@"QI_SHOT_SETTINGS"];
         if (settingsShot.length) {
-            // v1.7.3：截 documentView（完整 520×1028 版式），验证底部「刷新反馈」
+            // v1.7.3：截 documentView（完整 520×1054 版式），验证底部「刷新反馈」
             // 等内容确实还在、只是随滚动露出；可视区高度单独打印。
             NSView *doc = [w.contentView isKindOfClass:[NSScrollView class]]
                         ? ((NSScrollView *)w.contentView).documentView : w.contentView;
@@ -1382,7 +1470,7 @@ static int QIRunProbe(NSString *mode) {
                    w.contentView.bounds.size.height);
         }
         return (w && !hasWakeSwitch && !hasRetiredCopy && hasTraeToggle &&
-                hasQuWorkToggle && hasThemePop && layoutOK && scrollOK) ? 0 : 1;
+                hasQuWorkToggle && hasTeleToggle && hasThemePop && layoutOK && scrollOK) ? 0 : 1;
     }
 
     // v1.5.4 形态自检：装进 /Applications 可双击启动，但运行时无 Dock 图标；
@@ -1849,9 +1937,13 @@ static int QIRunProbe(NSString *mode) {
                 resetLabel = pair.firstObject; resetText = pair.lastObject;
             }
         id resetRaw = web[@"planResetAt"];
-        BOOL resetOK = hasProvider && webOK && [resetRaw isKindOfClass:NSDate.class] &&
-                       resetLabel.length > 0 && resetText.length > 0 &&
-                       [resetText rangeOfString:@"-"].location != NSNotFound;
+        // v1.8.16：无套餐桶（plan=0）时官网不返回 nextResetAt，属合法结构；
+        // 此时维度行保留即可，"—" 不是错误。有刷新日时才断言 MM-dd 格式。
+        BOOL hasResetDate = [resetRaw isKindOfClass:NSDate.class];
+        BOOL resetOK = hasProvider && webOK && resetLabel.length > 0 && resetText.length > 0 &&
+                       (hasResetDate
+                           ? [resetText rangeOfString:@"-"].location != NSNotFound
+                           : [resetText isEqualToString:@"—"]);
         printf("provider=%s dims=%lu value=%s statePct=%.1f(%s) notLimit=%s rp=%s reset=%s(%s) note=%s expiry=%s entries=%lu\n",
                hasProvider?"OK":"BAD", (unsigned long)(hasProvider?ip.dims.count:0),
                valueOK?"OK":"BAD", hasProvider?ip.remainPercent:0, statePctOK?"OK":"BAD",
@@ -1932,6 +2024,18 @@ static int QIRunProbe(NSString *mode) {
                          reset6.timeIntervalSinceNow > 0;
         // 7) 过期包不计入 packageCount（detail 里 1 未来 1 过去 → 应为 1）。
         BOOL expiredSkip = r1 && [r1[@"packageCount"] integerValue] == 1;
+        // 8) v1.8.16 真实账号：套餐桶全 0，全部额度在资源包桶。
+        //    total 70/1500/1430，rp 70/1500/1430，plan 与 ded 全 0 → 必须接受。
+        NSMutableDictionary *j8 = [mkJSON(mkBucket(0,0,0), rp, mkBucket(0,0,0), detail, @(resetMs)) mutableCopy];
+        j8[@"total_quota"] = @{ @"quota_summary": mkBucket(70, 1500, 1430), @"quota_detail": @[] };
+        j8[@"resource_package_quota"] = @{
+            @"quota_summary": mkBucket(70, 1500, 1430), @"quota_detail": detail };
+        NSError *e8 = nil;
+        NSDictionary *r8 = [QIQoderIntlWeb parseUsageData:
+                            [NSJSONSerialization dataWithJSONObject:j8 options:0 error:NULL] error:&e8];
+        BOOL noPlanOK = r8 && fabs([r8[@"remaining"] doubleValue] - 1430) < 0.5 &&
+                        fabs([r8[@"resourceRemaining"] doubleValue] - 1430) < 0.5;
+        printf("no_plan(%s)=%s | ", e8.localizedDescription.UTF8String ?: "-", noPlanOK?"OK":"BAD");
 
         printf("dedicated=%s no_dedicated=%s mismatch_reject=%s missing_reject=%s "
                "negative_reject=%s seconds_reset=%s expired_skip=%s\n",
@@ -1939,9 +2043,140 @@ static int QIRunProbe(NSString *mode) {
                missingReject?"OK":"BAD", negativeReject?"OK":"BAD",
                secondsOK?"OK":"BAD", expiredSkip?"OK":"BAD");
         BOOL allOK = dedOK && noDedOK && mismatchReject && missingReject &&
-                     negativeReject && secondsOK && expiredSkip;
+                     negativeReject && secondsOK && expiredSkip && noPlanOK;
         printf("result=%s\n", allOK ? "PASS" : "FAIL");
         return allOK ? 0 : 4;
+    }
+
+    // v1.9.0：第 10 源 TeleAgent 真实取数 + Store 接入全链路。
+    if ([mode isEqualToString:@"teleagent"]) {
+        printf("=== v1.9.0 teleagent probe ===\n");
+        NSError *err = nil;
+        NSDictionary *web = [QITeleAgentWeb fetchCredits:&err];
+        BOOL webOK = web != nil;
+        double remaining = web ? QIDouble(web[@"remaining"]) : 0;
+        double granted = web ? QIDouble(web[@"totalGranted"]) : 0;
+        double remainPct = web ? QIDouble(web[@"remainPercent"]) : 0;
+        double usedPct = web ? QIDouble(web[@"usedPercent"]) : 0;
+        NSInteger packs = web ? QIInteger(web[@"packageCount"]) : 0;
+        NSArray *detail = QIArray(web[@"detail"]) ?: @[];
+        BOOL crossOK = webOK && fabs(QIDouble(web[@"balanceCrossCheck"]) - remaining) < 0.01;
+        BOOL pctOK = webOK && remainPct >= 0 && remainPct <= 100 &&
+                     fabs(remainPct + usedPct - 100) < 0.01;
+        BOOL detailOK = webOK && packs > 0 && detail.count == (NSUInteger)packs;
+        printf("web=%s remaining=%.2f granted=%.0f remainPct=%.1f usedPct=%.1f packs=%ld detail=%lu cross=%s err=%s\n",
+               webOK?"OK":"BAD", remaining, granted, remainPct, usedPct, (long)packs,
+               (unsigned long)detail.count, crossOK?"OK":"BAD",
+               err.localizedDescription.UTF8String ?: "-");
+
+        [[QIStore shared] refreshAllBlocking];
+        QIProvider *p = nil;
+        for (QIProvider *cand in [QIStore shared].activeProviders)
+            if ([cand.identifier isEqualToString:@"teleagent"]) { p = cand; break; }
+        BOOL has = p != nil;
+        NSString *valueText = [p.value stringByReplacingOccurrencesOfString:@"," withString:@""];
+        BOOL valueOK = has && webOK && fabs([valueText doubleValue] - remaining) < 0.01;
+        BOOL unitOK = has && [p.unit isEqualToString:@"积分"];
+        BOOL noNote = has && p.note.length == 0 && !p.showNote && !p.offersRelogin;
+        BOOL stateOK = has && webOK && p.state != QIStateUnavailable &&
+                       fabs(p.remainPercent - remainPct) < 0.01;
+        BOOL expiryOK = has && p.expiry != nil && p.expiry.nearest != nil &&
+                        p.expiry.entries.count > 0;
+        BOOL dimsOK = has && p.dims.count == 4 &&
+                      [p.dims[0][0] isEqualToString:@"下次到期"] &&
+                      [p.dims[1][0] isEqualToString:@"30天将失效"] &&
+                      [p.dims[2][0] isEqualToString:@"已用比例"] &&
+                      [p.dims[3][0] isEqualToString:@"有效积分包"];
+        BOOL accentOK = [QIProbeColorHex(QIAccentForId(@"teleagent")) isEqualToString:@"D18BE8"];
+        NSString *pctText = has ? [NSString stringWithFormat:@"%.1f", p.remainPercent] : @"-";
+        printf("provider=%s value=%s(%s) unit=%s dims=%s state=%s(%s) expiry=%s entries=%lu note=%s accent=%s\n",
+               has?"OK":"BAD", valueOK?p.value.UTF8String:"-", valueOK?"OK":"BAD",
+               unitOK?"OK":"BAD", dimsOK?"OK":"BAD", stateOK?"OK":"BAD", pctText.UTF8String,
+               expiryOK?"OK":"BAD", (unsigned long)(p.expiry ? p.expiry.entries.count : 0),
+               noNote?"CLEAN":"DIRTY", accentOK?"OK":"BAD");
+        BOOL allOK = webOK && crossOK && pctOK && detailOK && has && valueOK && unitOK &&
+                     noNote && stateOK && expiryOK && dimsOK && accentOK;
+        printf("result=%s\n", allOK ? "PASS" : "FAIL");
+        return allOK ? 0 : 5;
+    }
+
+    // v1.9.0：TeleAgent 纯解析边界。全部走 parseUserCenter:detail:error:，
+    // 不依赖真实 Cookie 与网络，覆盖字符串余额 / 双源交叉 / 逐包闭合 /
+    // usage_percent 口径反转 / 会话失效 / 隐私字段不外泄。
+    if ([mode isEqualToString:@"teleagentedge"]) {
+        printf("=== v1.9.0 teleagent parse edge probe ===\n");
+        NSDateFormatter *fmt = [NSDateFormatter new];
+        fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+        NSString *(^future)(NSInteger) = ^(NSInteger days) {
+            return [fmt stringFromDate:[NSDate dateWithTimeIntervalSinceNow:days * 86400]];
+        };
+        NSDictionary *(^pkg)(NSString *, double) = ^(NSString *name, double b) {
+            return @{ @"name":name, @"balance":@(b), @"totalQuota":@(b),
+                      @"planCode":@"TEST", @"effectiveEnd":future(10) };
+        };
+        NSDictionary *(^envelope)(id, id, NSArray *) = ^(id bal, id dBal, NSArray *subs) {
+            return @{
+                @"userCenter": @{ @"code":@200, @"data": @{
+                    @"current_points_balance":bal,
+                    @"plan_display_name":@"免费版",
+                    @"activities":@[@{ @"total_activity_points":@6300,
+                                       @"usage_percent":@"70%", @"expire_days":@20 }],
+                }},
+                @"detail": @{ @"code":@200, @"data": @{
+                    @"pointsBalance":dBal,
+                    @"groups":@[@{ @"active":@[@{ @"usedQuota":@0, @"totalQuota":@6300,
+                                                  @"subItems":subs }] }],
+                }},
+            };
+        };
+        NSDictionary *(^call)(NSDictionary *) = ^(NSDictionary *env) {
+            NSData *a = [NSJSONSerialization dataWithJSONObject:env[@"userCenter"] options:0 error:NULL];
+            NSData *b = [NSJSONSerialization dataWithJSONObject:env[@"detail"] options:0 error:NULL];
+            NSError *e = nil;
+            return [QITeleAgentWeb parseUserCenter:a detail:b error:&e];
+        };
+        NSArray *subs = @[ pkg(@"包A", 4000), pkg(@"包B", 2300) ];
+        NSDictionary *r1 = call(envelope(@"6300", @6300, subs));
+        BOOL stringOK = r1 && fabs([r1[@"remaining"] doubleValue] - 6300) < 0.01;
+        // usage_percent 是剩余%，必须反转出 usedPercent=30，不能原样当已用。
+        BOOL pctOK = r1 && fabs([r1[@"remainPercent"] doubleValue] - 70) < 0.01 &&
+                     fabs([r1[@"usedPercent"] doubleValue] - 30) < 0.01;
+        BOOL pkgOK = r1 && QIInteger(r1[@"packageCount"]) == 2 &&
+                     QIArray(r1[@"detail"]).count == 2 &&
+                     fabs(QIDouble(r1[@"rollout30"]) - 6300) < 0.01 &&
+                     [r1[@"nearestExpiry"] isKindOfClass:NSDate.class];
+        BOOL aggregateOK = r1 && fabs(QIDouble(r1[@"usedQuota"])) < 0.01 &&
+                           fabs(QIDouble(r1[@"totalQuota"]) - 6300) < 0.01;
+        // 余额给 NSNumber 而非字符串 → 拒绝，避免口径漂移。
+        BOOL numberReject = call(envelope(@6300, @6300, subs)) == nil;
+        // 主接口与明细接口余额不一致 → 拒绝写入。
+        BOOL mismatchReject = call(envelope(@"6300", @6200, subs)) == nil;
+        // 逐包之和不等于总余额 → 拒绝写入。
+        BOOL sumReject = call(envelope(@"6300", @6300, @[ pkg(@"包A", 4000) ])) == nil;
+        // 会话失效 code=401 → 文案含「会话」，且不打印任何凭据。
+        NSMutableDictionary *bad = [envelope(@"6300", @6300, subs) mutableCopy];
+        NSMutableDictionary *badUC = [bad[@"userCenter"] mutableCopy];
+        badUC[@"code"] = @401; bad[@"userCenter"] = badUC;
+        NSData *badA = [NSJSONSerialization dataWithJSONObject:bad[@"userCenter"] options:0 error:NULL];
+        NSData *badB = [NSJSONSerialization dataWithJSONObject:bad[@"detail"] options:0 error:NULL];
+        NSError *badErr = nil;
+        BOOL authReject = [QITeleAgentWeb parseUserCenter:badA detail:badB error:&badErr] == nil &&
+                          [badErr.localizedDescription containsString:@"会话"];
+        // 隐私：响应夹带手机号，解析结果不得包含该字段。
+        NSMutableDictionary *priv = [envelope(@"6300", @6300, subs) mutableCopy];
+        NSMutableDictionary *pUC = [priv[@"userCenter"] mutableCopy];
+        NSMutableDictionary *pData = [pUC[@"data"] mutableCopy];
+        pData[@"phone"] = @"13800138000"; pUC[@"data"] = pData; priv[@"userCenter"] = pUC;
+        NSDictionary *r6 = call(priv);
+        BOOL privacyOK = r6 && ![[r6 description] containsString:@"13800138000"];
+        printf("string=%s pct=%s pkg=%s aggregate=%s numberReject=%s mismatchReject=%s sumReject=%s authReject=%s privacy=%s\n",
+               stringOK?"OK":"BAD", pctOK?"OK":"BAD", pkgOK?"OK":"BAD",
+               aggregateOK?"OK":"BAD", numberReject?"OK":"BAD", mismatchReject?"OK":"BAD",
+               sumReject?"OK":"BAD", authReject?"OK":"BAD", privacyOK?"OK":"BAD");
+        BOOL allOK = stringOK && pctOK && pkgOK && aggregateOK && numberReject &&
+                     mismatchReject && sumReject && authReject && privacyOK;
+        printf("result=%s\n", allOK ? "PASS" : "FAIL");
+        return allOK ? 0 : 6;
     }
 
     // v1.8.10：Qoder 国际版 SDK 兜底分支——注入官网失效，验证 dims 语义 / 状态色 / 沿用日期。
@@ -2073,9 +2308,15 @@ static int QIRunProbe(NSString *mode) {
         NSRect cb = [v closeButtonRect], rb = [v refreshButtonRect];
         NSRect cHit = NSInsetRect(cb, -6, -6), rHit = NSInsetRect(rb, -6, -6);
         BOOL inBounds = NSContainsRect(v.bounds, cb) && NSContainsRect(v.bounds, rb);
-        BOOL gapOK = (NSMinX(rb) - NSMaxX(cb)) >= 10.0;
-        BOOL hitsMeet = !NSIntersectsRect(cHit, rHit) &&
-                        fabs(NSMaxX(cHit) - NSMinX(rHit)) < 0.01;
+        // EVA 皮肤把刷新命中区移到左侧 SYNC 文字带、关闭键移到最右，
+        // 两者不再是「左关闭 / 右刷新」的相接布局，此时只要求互不重叠。
+        BOOL evaLayout = NSMinX(rb) < NSMinX(cb);
+        BOOL gapOK = evaLayout ? !NSIntersectsRect(cb, rb)
+                               : (NSMinX(rb) - NSMaxX(cb)) >= 10.0;
+        BOOL hitsMeet = evaLayout
+            ? !NSIntersectsRect(cHit, rHit)
+            : (!NSIntersectsRect(cHit, rHit) &&
+               fabs(NSMaxX(cHit) - NSMinX(rHit)) < 0.01);
         printf("geometry cb=(%.0f,%.0f) rb=(%.0f,%.0f) gap=%.0fpt\n",
                cb.origin.x, cb.origin.y, rb.origin.x, rb.origin.y,
                NSMinX(rb) - NSMaxX(cb));

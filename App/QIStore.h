@@ -26,6 +26,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)refreshTraeWithCompletion:(nullable void (^)(BOOL ok))completion;
 /// v1.8.0：只刷新 Qoder 一个来源，供登录续期等待器的轻量轮询使用。
 - (void)refreshQoderWithCompletion:(nullable void (^)(BOOL ok))completion;
+/// v1.8.15：只刷新 Qoder 国际版一个来源，供国际站登录续期轮询使用。
+- (void)refreshQoderIntlWithCompletion:(nullable void (^)(BOOL ok))completion;
 /// 阻塞版，仅用于 QI_PROBE 自检（主线程调用不会死锁）
 - (BOOL)refreshTraeBlocking;
 /// 阻塞版，仅用于 QI_PROBE 自检。

@@ -53,6 +53,7 @@ clang -fobjc-arc -Os -Wall \
   "$ROOT/App/QIMiniMaxWeb.m" \
   "$ROOT/App/QIMonkeyCodeWeb.m" \
   "$ROOT/App/QIQoderIntlWeb.m" \
+  "$ROOT/App/QITeleAgentWeb.m" \
   "$ROOT/App/QIPanelView.m" \
   "$ROOT/App/QIKeychain.m" \
   "$ROOT/App/QILaunchAtLogin.m" \

@@ -25,10 +25,12 @@ NS_INLINE NSColor *QIHair(void)      { return QIColor(0x2C, 0x2C, 0x2A, 1); }
 NS_INLINE NSColor *QIBadge(void)     { return QIColor(0x31, 0x31, 0x2F, 1); }
 
 // ---------------------------------------------------------------------------
-// v1.6.9e：背景样式三态。设置窗口可实时切换，默认回到用户偏好的经典纯黑。
+// 背景样式四态。设置窗口可实时切换，默认回到用户偏好的经典纯黑。
 //  0 经典纯黑 = v1.6.8 及以前的 QIPanelBG() 均匀 #1B1B1D，零额外资源
 //  1 深色磨砂 = v1.6.9 首版，中性冷灰雾面 + 静态噪点（观感仍接近黑）
 //  2 毛玻璃   = v1.6.9d，demo 玻璃层离屏烘出的 1x/2x 位图
+//  3 EVA 主题 = v1.8.13，NERV 终端风：近黑底 + 青色网格 + CRT 扫描线 +
+//               荧光绿角标 / 顶部高光线。纯背景层，内容绘制不变。
 // 优先级：环境变量 QI_THEME（自检用）> QI.theme.v1 > 旧 QI_GLASS / QI.glass.v1。
 // 旧开关保留兼容，避免历史用户配置失效；新 key 一旦写入就完全接管。
 // ---------------------------------------------------------------------------
@@ -36,6 +38,7 @@ typedef NS_ENUM(NSInteger, QIBackgroundStyle) {
     QIBackgroundStyleClassicBlack = 0,
     QIBackgroundStyleDarkFrost    = 1,
     QIBackgroundStyleGlass        = 2,
+    QIBackgroundStyleEVA          = 3,
 };
 
 /// 纯函数：只依赖传入的四个值，便于自检验证默认值与优先级而不碰偏好设置。
@@ -50,12 +53,16 @@ NS_INLINE QIBackgroundStyle QIResolveBackgroundStyle(NSString * _Nullable env,
         if ([env isEqualToString:@"2"] ||
             [env caseInsensitiveCompare:@"glass"] == NSOrderedSame)
             return QIBackgroundStyleGlass;
+        if ([env isEqualToString:@"3"] ||
+            [env caseInsensitiveCompare:@"eva"] == NSOrderedSame)
+            return QIBackgroundStyleEVA;
         return QIBackgroundStyleClassicBlack;
     }
     if (theme) {
         NSInteger v = [theme integerValue];
         if (v == 1) return QIBackgroundStyleDarkFrost;
         if (v == 2) return QIBackgroundStyleGlass;
+        if (v == 3) return QIBackgroundStyleEVA;
         return QIBackgroundStyleClassicBlack;
     }
     if ([legacyEnv isEqualToString:@"1"]) return QIBackgroundStyleGlass;
@@ -88,6 +95,7 @@ NS_INLINE NSColor *QIAqua(void)      { return QIColor(0x5F, 0xC8, 0xD8, 1); }  /
 NS_INLINE NSColor *QIAmber(void)     { return QIColor(0xE0, 0xB4, 0x4E, 1); }  // v1.8.1：MiniMax
 NS_INLINE NSColor *QICoral(void)     { return QIColor(0xE0, 0x7C, 0x6E, 1); }  // v1.8.4：MonkeyCode
 NS_INLINE NSColor *QISky(void)       { return QIColor(0x5B, 0xA8, 0xE8, 1); }  // v1.8.5：Qoder 国际版
+NS_INLINE NSColor *QIOrchid(void)    { return QIColor(0xD1, 0x8B, 0xE8, 1); }  // v1.9.0：TeleAgent
 
 NS_INLINE NSColor *QIAccentForId(NSString *identifier) {
     if ([identifier isEqualToString:@"cursor"])   return QIViolet();
@@ -99,6 +107,7 @@ NS_INLINE NSColor *QIAccentForId(NSString *identifier) {
     if ([identifier isEqualToString:@"minimax"])  return QIAmber();
     if ([identifier isEqualToString:@"monkeycode"]) return QICoral();
     if ([identifier isEqualToString:@"qoder-intl"]) return QISky();
+    if ([identifier isEqualToString:@"teleagent"]) return QIOrchid();
     return QIInk2();
 }
 

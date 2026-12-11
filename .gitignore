@@ -61,7 +61,7 @@ dist/
 *.jpeg
 *.gif
 *.heic
-# README 展示用的看板截图（已确认只有积分数值，无账号/凭据）
+# README 展示用的看板截图（已脱敏：账号字段已遮盖，只保留积分数值与临期）
 !docs/screenshots/dashboard-page-1.jpg
 !docs/screenshots/dashboard-page-2.jpg
 

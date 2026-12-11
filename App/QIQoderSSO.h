@@ -9,6 +9,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// Cookie store 用 nonPersistent，关窗即零凭据残留。
 @interface QIQoderSSO : NSObject
 
+/// 浏览器续期入口。App 读 Chrome Default profile 的 Cookie，因此必须开这个地址。
++ (NSURL *)reloginURL;
+
 /// 打开续期窗口（SSO 登录页）。ok=YES 表示已收割到新会话并写入自缓存。
 + (void)beginReloginWithCompletion:(void (^)(BOOL ok, NSString *message))completion;
 

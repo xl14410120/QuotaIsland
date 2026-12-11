@@ -5,6 +5,8 @@
 
 static NSString *const QIQIUsageURL = @"https://qoder.com/api/v2/me/usages/big_model_credits";
 static NSString *const QIQIReferer  = @"https://qoder.com/account/usage";
+// 实测 302：qoder.com/account/usage -> /users/sign-in?oauth_callback=.../account/usage
+static NSString *const QIQILoginURL = @"https://qoder.com/users/sign-in?oauth_callback=https%3A%2F%2Fqoder.com%2Faccount%2Fusage";
 static double const QIQINeverSentinel = 253402214400000.0;   // 9999-12-31：无固定到期
 
 static NSError *QIQIError(NSString *m) {
@@ -107,6 +109,8 @@ static NSString *QIQISessionCookie(NSDate **expiry) {
 
 @implementation QIQoderIntlWeb
 
++ (NSURL *)reloginURL { return [NSURL URLWithString:QIQILoginURL]; }
+
 #pragma mark - 状态诊断
 
 + (NSString *)sessionStatusText {
@@ -188,6 +192,21 @@ static NSString *QIQISessionCookie(NSDate **expiry) {
     if (![j isKindOfClass:NSDictionary.class]) {
         if (error) *error = QIQIError(@"官网返回无法解析"); return nil;
     }
+    // v1.8.16 诊断：只打印四个桶的数值字段定位不闭合来源，不输出 Cookie / 明细原文。
+    if (getenv("QI_DUMP_QODER_INTL")) {
+        NSDictionary *dTotal = QIDict(QIDict(j[@"total_quota"])[@"quota_summary"]);
+        NSDictionary *dPlan  = QIDict(QIDict(j[@"plan_quota"])[@"quota_summary"]);
+        NSDictionary *dRp    = QIDict(QIDict(j[@"resource_package_quota"])[@"quota_summary"]);
+        NSDictionary *dDed   = QIDict(QIDict(j[@"dedicated_resource_package_quota"])[@"quota_summary"]);
+        printf("[qoder-intl raw] total used=%.1f limit=%.1f rem=%.1f | plan used=%.1f limit=%.1f rem=%.1f | rp used=%.1f limit=%.1f rem=%.1f | ded used=%.1f limit=%.1f rem=%.1f | tkeys=%s pkeys=%s\n",
+               QIDouble(dTotal[@"used_value"]), QIDouble(dTotal[@"limit_value"]), QIDouble(dTotal[@"remaining_value"]),
+               QIDouble(dPlan[@"used_value"]), QIDouble(dPlan[@"limit_value"]), QIDouble(dPlan[@"remaining_value"]),
+               QIDouble(dRp[@"used_value"]), QIDouble(dRp[@"limit_value"]), QIDouble(dRp[@"remaining_value"]),
+               QIDouble(dDed[@"used_value"]), QIDouble(dDed[@"limit_value"]), QIDouble(dDed[@"remaining_value"]),
+               [[[dTotal allKeys] sortedArrayUsingSelector:@selector(compare:)] description].UTF8String ?: "-",
+               [[[dPlan allKeys] sortedArrayUsingSelector:@selector(compare:)] description].UTF8String ?: "-");
+        fflush(stdout);
+    }
 
     NSDictionary *totalQ = QIDict(j[@"total_quota"]);
     NSDictionary *totalSum = QIDict(totalQ[@"quota_summary"]);
@@ -225,11 +244,17 @@ static NSString *QIQISessionCookie(NSDate **expiry) {
                     ? QIDouble(dedSum[@"remaining_value"]) : 0;
     double planUsed = QIDouble(planSum[@"used_value"]), planTotal = QIDouble(planSum[@"limit_value"]);
     double rpUsed = QIDouble(rpSum[@"used_value"]), rpTotal = QIDouble(rpSum[@"limit_value"]);
-    if (planRem < 0 || rpRem < 0 || dedRem < 0 || planTotal <= 0 || rpTotal < 0 ||
-        planUsed < 0 || rpUsed < 0 ||
-        fabs(planUsed + planRem - planTotal) > 1e-6 ||
-        fabs(rpUsed + rpRem - rpTotal) > 1e-6 ||
-        fabs(planRem + rpRem + dedRem - tRem) > 1e-6) {
+    // v1.8.16：实测账号可能没有套餐桶（plan limit=0），全部额度在资源包桶。
+    // 此时 planTotal<=0 是合法结构，不是数据错误；只要求「存在的桶各自闭合」
+    // 且「各桶剩余之和 == 总剩余」。空桶（limit=0 且 used=0 且 rem=0）跳过自闭合。
+    BOOL planEmpty = (planTotal == 0 && planUsed == 0 && planRem == 0);
+    BOOL rpEmpty = (rpTotal == 0 && rpUsed == 0 && rpRem == 0);
+    BOOL bucketsClosed = YES;
+    if (!planEmpty && fabs(planUsed + planRem - planTotal) > 1e-6) bucketsClosed = NO;
+    if (!rpEmpty && fabs(rpUsed + rpRem - rpTotal) > 1e-6) bucketsClosed = NO;
+    if (planRem < 0 || rpRem < 0 || dedRem < 0 || planUsed < 0 || rpUsed < 0 ||
+        (!planEmpty && planTotal <= 0) || (!rpEmpty && rpTotal < 0) ||
+        !bucketsClosed || fabs(planRem + rpRem + dedRem - tRem) > 1e-6) {
         if (error) *error = QIQIError(@"分桶剩余与总剩余不闭合 · 拒绝写入"); return nil;
     }
 

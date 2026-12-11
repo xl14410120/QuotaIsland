@@ -19,6 +19,8 @@ static QIQoderSSO *QISSOCurrent = nil;
 
 @implementation QIQoderSSO
 
++ (NSURL *)reloginURL { return [NSURL URLWithString:QISSOEntryURL]; }
+
 + (void)beginReloginWithCompletion:(void (^)(BOOL ok, NSString *message))completion {
     if (QISSOCurrent) {   // 已有窗口：置前，不叠窗
         [QISSOCurrent.window makeKeyAndOrderFront:nil];

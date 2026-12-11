@@ -17,6 +17,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<NSString *> *)contextMenuTitlesForProbe;
 /// v1.7.8 自检：TRAE 失效态自动监视器是否在跑（不含对象本身）
 - (BOOL)traeAutoWatchActiveForProbe;
+/// v1.8.15 自检：记录 panel:didRequestReloginFor: 实际收到的来源 id。
+@property (nonatomic, copy, nullable) NSString *lastReloginRouteForProbe;
+/// v1.8.15 自检：直接驱动失效卡片点击路由（QI_TEST_RELOGIN=1 时不开浏览器）。
+- (void)panel:(nullable QIPanelView *)view didRequestReloginFor:(NSString *)identifier;
 @end
 
 NS_ASSUME_NONNULL_END

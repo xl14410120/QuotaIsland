@@ -9,6 +9,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 只读：仅一个 GET，不调用任何写接口；凭据现取现用，只发 qoder_session_cookie。
 @interface QIQoderIntlWeb : NSObject
 
+/// 国际站登录入口（实测 qoder.com/account/usage 的 302 Location）。
++ (NSURL *)reloginURL;
+
 /// 返回与 QIQoderWeb 同构的字典：ok / used / total / remaining / percentage /
 /// packageCount / nearestExpiry(NSDate|NSNull) / soonCount / soonCredits /
 /// detail(逐包原样数组) / cookieSource。

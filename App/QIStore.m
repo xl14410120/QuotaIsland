@@ -8,6 +8,7 @@
 #import "QIMiniMaxWeb.h"
 #import "QIMonkeyCodeWeb.h"
 #import "QIQoderIntlWeb.h"   // v1.8.7：国际版官网逐包通道（big_model_credits）
+#import "QITeleAgentWeb.h"   // v1.9.0：TeleAgent 积分（Cookie 直连只读）
 // v1.8.5：Qoder 国际版走官方 Agent SDK 子进程，复用本文件 QIQoderRunTask，
 // 无需独立 Web 模块；路径常量见 QIQoderIntlScriptPath。
 #import <CommonCrypto/CommonCrypto.h>
@@ -651,6 +652,7 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
     NSDate *_cachedQoderIntlNearest; // v1.8.7：官网逐包最近到期日（静态事实，兜底时沿用并标注）
     NSDate *_cachedQoderIntlReset;   // v1.8.10：官网套餐刷新日（静态事实，兜底 dims 沿用）
     NSDate *_cachedQoderIntlWebAt;   // v1.8.7：官网成功取数时刻
+    NSDate *_lastTeleAgent;          // v1.9.0：TeleAgent 取数节流（60 秒下限）
 }
 @property (atomic, copy, readwrite) NSArray<QIProvider *> *providers;
 @property (atomic, strong, readwrite) NSDate *lastSync;
@@ -675,6 +677,7 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
 - (BOOL)applyMiniMax; // v1.8.1：MiniMax 积分；返回本次取数是否成功
 - (BOOL)applyMonkeyCode; // v1.8.4：MonkeyCode 积分；返回本次取数是否成功
 - (BOOL)applyQoderIntl;  // v1.8.5：Qoder 国际版积分；返回本次取数是否成功
+- (BOOL)applyTeleAgent;  // v1.9.0：TeleAgent 积分；返回本次取数是否成功
 - (void)applyCursorForce:(BOOL)force allowKeychain:(BOOL)allowKeychain;
 @end
 
@@ -731,6 +734,7 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
             @[@"minimax", @"MiniMax", @"国内", @"剩余积分 · 付费 + 免费"], // v1.8.1：第 7 源
             @[@"monkeycode", @"MonkeyCode", @"国内", @"剩余积分 · 积分余额"], // v1.8.4：第 8 源
             @[@"qoder-intl", @"Qoder 国际", @"国际", @"套餐内 + 资源包 · 可用 Credits"], // v1.8.5：第 9 源
+            @[@"teleagent", @"TeleAgent", @"国内", @"积分余额 · 逐包到期"], // v1.9.0：第 10 源
         ];
         for (NSArray *d in defs) {
             QIProvider *p = [QIProvider withId:d[0] name:d[1]];
@@ -765,13 +769,16 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
         _byId[@"qoder-intl"].unit = @"Credits";
         _byId[@"qoder-intl"].plan = @"套餐内 + 资源包";
         _byId[@"qoder-intl"].detail = @"qoder.com 官网 big_model_credits · 逐包只读";
+        _byId[@"teleagent"].unit = @"积分";
+        _byId[@"teleagent"].plan = @"免费版 · 积分余额";
+        _byId[@"teleagent"].detail = @"本机 Cookie → agent.teleai.com.cn · 逐包只读";
 
         // 顺序：UserDefaults 读回后去重、去未知、补齐。
         // v1.7.0：quwork 追加在末尾，是横滑第 3 页才能看到的第 6 栏。
         NSArray *saved = [ud arrayForKey:QIOrderKey];
         NSMutableArray *order = [NSMutableArray array];
         for (id x in saved) if ([x isKindOfClass:NSString.class] && _byId[x] && ![order containsObject:x]) [order addObject:x];
-        for (NSString *k in @[@"cursor", @"workbuddy", @"wb-intl", @"qoder", @"trae", @"quwork", @"minimax", @"monkeycode", @"qoder-intl"])
+        for (NSString *k in @[@"cursor", @"workbuddy", @"wb-intl", @"qoder", @"trae", @"quwork", @"minimax", @"monkeycode", @"qoder-intl", @"teleagent"])
             if (![order containsObject:k]) [order addObject:k];
         _order = order;
         NSArray *off = [ud arrayForKey:QIEnabledKey];
@@ -808,6 +815,12 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
                 [ud setObject:_enabled.allObjects forKey:QIEnabledKey];
                 [ud setBool:YES forKey:@"QI.qoderIntlMigrated.v1"];
             }
+            // v1.9.0：第 10 源 TeleAgent 对老用户默认可见，只补一次。
+            if (![ud boolForKey:@"QI.teleAgentMigrated.v1"]) {
+                [_enabled addObject:@"teleagent"];
+                [ud setObject:_enabled.allObjects forKey:QIEnabledKey];
+                [ud setBool:YES forKey:@"QI.teleAgentMigrated.v1"];
+            }
         }
 
         QIMarkUnavailable(_byId[@"cursor"], self.cursorAuthorized ? @"等待下次同步" : @"等待钥匙串授权");
@@ -815,7 +828,7 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
         // 截成「Cursor Models...」。完整语义保留在 caption 行，维度用短标签。
         _byId[@"cursor"].dims = @[@[@"Cursor 已用", @"—"], @[@"Other 已用", @"—"],
                                    @[@"周期重置", @"—"], @[@"会员档位", @"—"]];
-        for (NSString *k in @[@"workbuddy", @"wb-intl", @"qoder", @"trae", @"quwork", @"minimax", @"monkeycode", @"qoder-intl"]) {
+        for (NSString *k in @[@"workbuddy", @"wb-intl", @"qoder", @"trae", @"quwork", @"minimax", @"monkeycode", @"qoder-intl", @"teleagent"]) {
             _byId[k].dims = @[@[@"—", @"—"], @[@"—", @"—"], @[@"—", @"—"], @[@"—", @"—"]];
         }
         // v1.6.8：TRAE 首帧占位也用最终标签，避免启动瞬间四行都是「—」显得更乱。
@@ -839,6 +852,10 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
         // 避免启动瞬间与首次刷新后文案跳变（下次到期 / 套餐刷新 / 套餐内 / 资源包）。
         _byId[@"qoder-intl"].dims = @[@[@"下次到期", @"—"], @[@"套餐刷新", @"—"],
                                       @[@"套餐内剩余", @"—"], @[@"资源包剩余", @"—"]];
+        // v1.9.0：TeleAgent 首帧最终标签，与 applyTeleAgent 成功分支一致。
+        // 四行均来自主接口 / 明细接口确认字段，usage_percent 是剩余%，口径已反转。
+        _byId[@"teleagent"].dims = @[@[@"下次到期", @"—"], @[@"30天将失效", @"—"],
+                                     @[@"已用比例", @"—"], @[@"有效积分包", @"—"]];
         // v1.5：不再预填离线快照。启动瞬间一律显示「等待首次服务端同步」，
         // 旧值绝不冒充当前余额。
         [self rebuildSnapshot];
@@ -1084,6 +1101,14 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
         _lastQoderIntl = [NSDate date];
     }
 
+    // v1.9.0：TeleAgent 两次 GET（用户中心 + 逐包明细），文档建议 5~15 分钟；
+    // 与其余来源一致做 60 秒下限节流，forceAll（用户点「获取最新值」）时强制取。
+    BOOL doTeleAgent = forceAll || QIThrottleElapsed(_lastTeleAgent, 60.0);
+    if (doTeleAgent) {
+        [self applyTeleAgent];
+        _lastTeleAgent = [NSDate date];
+    }
+
     BOOL hasManual = [QIKeychain hasManualTokenForSlot:@"QI_CURSOR_TOKEN"];
     // v1.5.2：静默刷新只读本 App 自己持久化的主密钥（0600 文件），绝不查询
     // 「Cursor Safe Storage」——那是别的 App 的钥匙串条目，静默读会弹 SecurityAgent。
@@ -1252,6 +1277,21 @@ static NSDictionary *_Nullable QICursorPeriod(NSString *token, NSError **error) 
 
 /// v1.8.0：Qoder 登录续期等待器的轻量重试入口。只跑 applyQoder（SDK+官网），
 /// 不重导凭据、不碰其他来源，3 秒轮询也不给其余服务端造成额外压力。
+- (void)refreshQoderIntlWithCompletion:(void (^)(BOOL ok))completion {
+    if (self.refreshing) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+        return;
+    }
+    self.refreshing = YES;
+    __weak QIStore *weak = self;
+    dispatch_async(_queue, ^{
+        QIStore *s = weak;
+        BOOL ok = s ? [s applyQoderIntl] : NO;
+        s.refreshing = NO;
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(ok); });
+    });
+}
+
 - (void)refreshQoderWithCompletion:(void (^)(BOOL ok))completion {
     if (self.refreshing) {
         if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
@@ -2293,10 +2333,56 @@ static NSString *QIDateTextForQoderIntl(NSDate *d) {
         @[@"套餐内剩余", QIFormat(pRem, 0)],
         @[@"资源包剩余", QIFormat(aRem + oRem, 0)],   // 含组织/专用包
     ];
-    p.note = [NSString stringWithFormat:@"%@ · 点击登录续期",
-              webErr.localizedDescription ?: @"官网会话已失效"];
+    // v1.8.16：只有会话失效/缺失才提示登录；数据校验失败是取数问题，
+    // 让用户重新登录也解决不了，别再误导（用户已登录仍显示「点击登录续期」）。
+    NSString *reason = webErr.localizedDescription ?: @"官网取数失败";
+    BOOL sessionIssue = ([reason containsString:@"会话"] || [reason containsString:@"登录"] ||
+                         [reason containsString:@"未找到"] || [reason containsString:@"HTTP 401"] ||
+                         [reason containsString:@"HTTP 403"]);
+    p.note = sessionIssue
+        ? [NSString stringWithFormat:@"%@ · 点击登录续期", reason]
+        : [NSString stringWithFormat:@"%@ · 待官网修复", reason];
     p.showNote = YES;
     p.offersRelogin = YES;
+    return YES;
+}
+
+/// v1.9.0：TeleAgent 积分。Cookie 直连只读，逐包明细复用 Qoder 的浮层绘制。
+- (BOOL)applyTeleAgent {
+    QIProvider *p = _byId[@"teleagent"];
+    NSError *err = nil;
+    NSDictionary *r = [QITeleAgentWeb fetchCredits:&err];
+    if (!r) {
+        NSString *reason = err.localizedDescription ?: @"本机取数失败";
+        BOOL sessionIssue = ([reason containsString:@"会话"] || [reason containsString:@"Cookie"] ||
+                             [reason containsString:@"登录"]);
+        QIMarkUnavailable(p, sessionIssue
+            ? [NSString stringWithFormat:@"%@ · 更新控制台 Cookie", reason]
+            : [NSString stringWithFormat:@"%@ · 待官网修复", reason]);
+        p.detail = @"本机 Cookie → agent.teleai.com.cn · 逐包只读";
+        return NO;
+    }
+    double remaining = QIDouble(r[@"remaining"]);
+    double granted = QIDouble(r[@"totalGranted"]);
+    double remainPct = QIDouble(r[@"remainPercent"]);
+    p.value = QIFormat(remaining, 2);
+    p.unit = @"积分";
+    p.plan = [r[@"planName"] isKindOfClass:NSString.class] ? r[@"planName"] : @"免费版";
+    p.caption = [NSString stringWithFormat:@"积分余额 · 累计发放 %@", QIFormat(granted, 0)];
+    p.detail = @"本机 Cookie → agent.teleai.com.cn · 逐包只读";
+    p.remainPercent = MAX(0, MIN(100, remainPct));   // 官网 usage_percent 已是「剩余%」
+    p.state = QIStateForRemain(p.remainPercent);
+    p.expiry = QIQoderExpiryInfo(r, remaining);      // 复用逐包聚合与悬浮浮层
+    p.note = @""; p.showNote = NO; p.offersRelogin = NO;
+    NSString *near = p.expiry.nearest
+        ? [NSString stringWithFormat:@"%@ 起失效",
+           QIDateTextForQoderIntl(p.expiry.nearest)] : @"无到期";
+    p.dims = @[
+        @[@"下次到期", near],
+        @[@"30天将失效", QIFormat(QIDouble(r[@"rollout30"]), 2)],
+        @[@"已用比例", [NSString stringWithFormat:@"%.1f%%", QIDouble(r[@"usedPercent"])]],
+        @[@"有效积分包", [NSString stringWithFormat:@"%lu", (unsigned long)QIInteger(r[@"packageCount"])]],
+    ];
     return YES;
 }
 

@@ -7,6 +7,7 @@
 #import "QIStatusWindow.h"
 #import "QIQoderWeb.h"
 #import "QIQoderSSO.h"
+#import "QIQoderIntlWeb.h"
 
 #pragma mark - Hover sensor view
 
@@ -66,10 +67,14 @@
     NSTimer *_qoderWatchTimer;
     NSInteger _qoderWatchTicks;
     BOOL _qoderWatchBusy;
+    // v1.8.15：Qoder 国际站（qoder-intl）登录续期等待器，用完即停
+    NSTimer *_qoderIntlWatchTimer;
+    NSInteger _qoderIntlWatchTicks;
+    BOOL _qoderIntlWatchBusy;
 
     NSWindow *_settings;
     NSButton *_tokenSaveButton;
-    NSPopUpButton *_themePop;   // v1.6.9e：背景样式三选一
+    NSPopUpButton *_themePop;   // 背景样式四选一
     NSTextField *_tokenField;
     NSTextField *_settingsNote;
     NSTextField *_cursorStatusLabel;
@@ -631,10 +636,12 @@
     }];
 }
 
-/// 看板上失效卡片被点击：TRAE 与 Qoder（v1.8.0 效期降级/临期）走浏览器恢复路径。
+/// 看板上失效卡片被点击：TRAE / Qoder CN / Qoder 国际（v1.8.15 补齐）走浏览器恢复路径。
 - (void)panel:(QIPanelView *)view didRequestReloginFor:(NSString *)identifier {
+    self.lastReloginRouteForProbe = identifier;
     if ([identifier isEqualToString:@"trae"]) [self reloginTraeWeb];
     if ([identifier isEqualToString:@"qoder"]) [self reloginQoderWeb];
+    if ([identifier isEqualToString:@"qoder-intl"]) [self reloginQoderIntlWeb];
 }
 
 #pragma mark - v1.8.0 Qoder 官网会话一键登录续期
@@ -644,29 +651,29 @@
 /// Chrome Default profile，必须指定 Chrome），然后每 3 秒轻量重试 Qoder 取数，
 /// 成功即停，最多 3 分钟。轮询用完即销毁，不留常驻定时器。
 - (void)reloginQoderWeb {
-    // v1.8.0：App 内续期窗口优先（WKWebView 跑真实 SSO JS，登录成功自动收割
-    // Cookie 写自缓存）。用户若习惯去 Chrome 登录，下面的 3 秒轮询同样自愈。
-    __weak QIAppDelegate *weak = self;
-    [QIQoderSSO beginReloginWithCompletion:^(BOOL ok, NSString *message) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            QIAppDelegate *s = weak;
-            if (!s || !ok) return;
-            [s stopQoderWatch];
-            s->_panelView.showRefreshResult = YES;
-            s->_panelView.refreshHeadline = @"Qoder 会话已恢复";
-            s->_panelView.refreshDetail = message ?: @"逐包效期已重新获取";
-            [s->_panelView setNeedsDisplay:YES];
-            [NSObject cancelPreviousPerformRequestsWithTarget:s
-                                                     selector:@selector(clearRefreshResult) object:nil];
-            [s performSelector:@selector(clearRefreshResult) withObject:nil afterDelay:8.0];
-            [[QIStore shared] refreshQoderWithCompletion:^(BOOL o) { (void)o; }];
-        });
-    }];
+    if (getenv("QI_TEST_RELOGIN")) return;   // 探针只验路由，不开 Chrome / 不建轮询
+    // v1.8.14：点击续期直接打开 Chrome 登录页。App 读的是 Chrome Default
+    // profile，登录页必须在 Chrome 里完成；下面的 3 秒轮询读新 Cookie 自愈。
+    NSURL *u = [QIQoderSSO reloginURL];
+    NSURL *chrome = [NSWorkspace.sharedWorkspace
+                     URLForApplicationWithBundleIdentifier:@"com.google.Chrome"];
+    if (chrome) {
+        NSWorkspaceOpenConfiguration *cfg = [NSWorkspaceOpenConfiguration configuration];
+        cfg.activates = YES;
+        [NSWorkspace.sharedWorkspace openURLs:@[u] withApplicationAtURL:chrome
+                                configuration:cfg completionHandler:^(NSRunningApplication *app, NSError *e) {
+            if (e) dispatch_async(dispatch_get_main_queue(), ^{
+                [NSWorkspace.sharedWorkspace openURL:u];
+            });
+        }];
+    } else {
+        [NSWorkspace.sharedWorkspace openURL:u];   // 没装 Chrome 时的兜底
+    }
 
     if (!_open || !_panelView) [self openPanel];
     _panelView.showRefreshResult = YES;
     _panelView.refreshAllLive = NO;
-    _panelView.refreshHeadline = @"续期窗口已打开 · 等待 Qoder 登录";
+    _panelView.refreshHeadline = @"已打开 Chrome · 等待 Qoder 登录";
     _panelView.refreshDetail = @"登录完成后自动恢复，最多等待 3 分钟";
     [_panelView setNeedsDisplay:YES];
 
@@ -710,6 +717,79 @@
             if (!ok) return;                            // 仍未登录，下个 tick 再试
             [s stopQoderWatch];
             s->_panelView.refreshHeadline = @"Qoder 会话已恢复";
+            s->_panelView.refreshDetail = @"逐包效期已重新获取";
+            [s->_panelView setNeedsDisplay:YES];
+            [NSObject cancelPreviousPerformRequestsWithTarget:s
+                                                     selector:@selector(clearRefreshResult) object:nil];
+            [s performSelector:@selector(clearRefreshResult) withObject:nil afterDelay:8.0];
+        });
+    }];
+}
+
+#pragma mark - v1.8.15 Qoder 国际站会话一键登录续期
+
+/// 国际站（qoder-intl）badge「点击登录续期」走 Chrome 打开 qoder.com 登录页，
+/// 3 秒轻量轮询只刷新国际版一个来源，成功即停，最多 3 分钟。
+- (void)reloginQoderIntlWeb {
+    if (getenv("QI_TEST_RELOGIN")) return;   // 探针只验路由，不开 Chrome / 不建轮询
+    NSURL *u = [QIQoderIntlWeb reloginURL];
+    NSURL *chrome = [NSWorkspace.sharedWorkspace
+                     URLForApplicationWithBundleIdentifier:@"com.google.Chrome"];
+    if (chrome) {
+        NSWorkspaceOpenConfiguration *cfg = [NSWorkspaceOpenConfiguration configuration];
+        cfg.activates = YES;
+        [NSWorkspace.sharedWorkspace openURLs:@[u] withApplicationAtURL:chrome
+                                configuration:cfg completionHandler:^(NSRunningApplication *app, NSError *e) {
+            if (e) dispatch_async(dispatch_get_main_queue(), ^{
+                [NSWorkspace.sharedWorkspace openURL:u];
+            });
+        }];
+    } else {
+        [NSWorkspace.sharedWorkspace openURL:u];
+    }
+
+    if (!_open || !_panelView) [self openPanel];
+    _panelView.showRefreshResult = YES;
+    _panelView.refreshAllLive = NO;
+    _panelView.refreshHeadline = @"已打开 Chrome · 等待 Qoder 国际登录";
+    _panelView.refreshDetail = @"登录完成后自动恢复，最多等待 3 分钟";
+    [_panelView setNeedsDisplay:YES];
+
+    [_qoderIntlWatchTimer invalidate];
+    _qoderIntlWatchTicks = 0;
+    _qoderIntlWatchBusy = NO;
+    _qoderIntlWatchTimer = [NSTimer scheduledTimerWithTimeInterval:3.0
+                                                           target:self
+                                                         selector:@selector(qoderIntlWatchTick)
+                                                         userInfo:nil repeats:YES];
+    [self qoderIntlWatchTick];
+}
+
+- (void)stopQoderIntlWatch {
+    [_qoderIntlWatchTimer invalidate];
+    _qoderIntlWatchTimer = nil;
+    _qoderIntlWatchBusy = NO;
+}
+
+- (void)qoderIntlWatchTick {
+    if (_qoderIntlWatchBusy || [[QIStore shared] refreshing]) return;
+    if (++_qoderIntlWatchTicks > 60) {
+        [self stopQoderIntlWatch];
+        _panelView.refreshHeadline = @"Qoder 国际登录等待超时";
+        _panelView.refreshDetail = @"登录完成后下轮刷新自动恢复";
+        [_panelView setNeedsDisplay:YES];
+        return;
+    }
+    _qoderIntlWatchBusy = YES;
+    __weak QIAppDelegate *weak = self;
+    [[QIStore shared] refreshQoderIntlWithCompletion:^(BOOL ok) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            QIAppDelegate *s = weak;
+            if (!s) return;
+            s->_qoderIntlWatchBusy = NO;
+            if (!ok) return;
+            [s stopQoderIntlWatch];
+            s->_panelView.refreshHeadline = @"Qoder 国际会话已恢复";
             s->_panelView.refreshDetail = @"逐包效期已重新获取";
             [s->_panelView setNeedsDisplay:YES];
             [NSObject cancelPreviousPerformRequestsWithTarget:s
@@ -817,8 +897,8 @@
 
 /// v1.7.3：设置窗口内容整体放进 NSScrollView。
 /// 旧版窗口高 976pt，在带 Dock / 菜单栏的小屏上超出可视区域，底部「刷新反馈」
-/// 与 node 路径永远看不到且窗口不可滚动。方案：内容保持 520×1028 的固定版式
-/// （v1.8.5 第 9 源：1002 → 1028），原样搬到 documentView，窗口高度取固定 660pt（v1.7.4：用户反馈不要铺满
+/// 与 node 路径永远看不到且窗口不可滚动。方案：内容保持 520×1054 的固定版式
+/// （v1.8.5 第 9 源：1002 → 1028；v1.9.0 第 10 源：1028 → 1054），原样搬到 documentView，窗口高度取固定 660pt（v1.7.4：用户反馈不要铺满
 /// 屏幕）与屏幕可用高度的较小者，装不下时出现纵向滚动条；屏幕够高时
 /// （autohidesScrollers）不出滚动条。
 static CGFloat QISettingsContentHeight(void) {
@@ -863,10 +943,11 @@ static CGFloat QISettingsContentHeight(void) {
     // v1.7.0 第 6 源 QuWork：950 → 976 / body 226 → 252。
     // v1.8.4 第 8 源 MonkeyCode：976 → 1002 / body 660 → 686（起点 252 不变）。
     // v1.8.5 第 9 源 Qoder 国际版：1002 → 1028 / body 686 → 712（起点 252 不变）。
+    // v1.9.0 第 10 源 TeleAgent：1028 → 1054 / body 712 → 738（起点 252 不变）。
     // v1.7.3：root 不再直接当 contentView，而是作为 NSScrollView 的
-    // documentView（固定 520×1028），窗口装不下就整体纵向滚动。
-    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 520, 1028)];
-    NSView *body = [[NSView alloc] initWithFrame:NSMakeRect(0, 252, 520, 712)];
+    // documentView（固定 520×1054），窗口装不下就整体纵向滚动。
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 520, 1054)];
+    NSView *body = [[NSView alloc] initWithFrame:NSMakeRect(0, 252, 520, 738)];
     [root addSubview:body];
     CGFloat L = 24, RW = 472;
 
@@ -874,15 +955,16 @@ static CGFloat QISettingsContentHeight(void) {
     // 放在 root 顶部区域里，与窗口顶部保持固定距离；窗口每次加高时同步上移，
     // 不与 body 顶部（252 + 660 = 912）或勾选列表标题冲突。
     // v1.8.5：root 加高 26，背景样式区同步上移 26（971→997 / 967→993 / 946→972）。
-    [root addSubview:[self label:@"看板背景样式" at:NSMakeRect(L, 997, 130, 20) bold:YES]];
-    _themePop = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(150, 993, 190, 26)];
-    [_themePop addItemsWithTitles:@[@"经典纯黑", @"深色磨砂", @"毛玻璃"]];
+    // v1.9.0：第 10 源再上移 26（997→1023 / 993→1019 / 972→998）。
+    [root addSubview:[self label:@"看板背景样式" at:NSMakeRect(L, 1023, 130, 20) bold:YES]];
+    _themePop = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(150, 1019, 190, 26)];
+    [_themePop addItemsWithTitles:@[@"经典纯黑", @"深色磨砂", @"毛玻璃", @"EVA 主题"]];
     [_themePop selectItemAtIndex:(NSInteger)QICurrentBackgroundStyle()];
     _themePop.target = self;
     _themePop.action = @selector(changeBackgroundStyle:);
     [root addSubview:_themePop];
     NSTextField *themeHint = [self label:@"切换后立即生效，无需重启 · 纯黑最省资源 · 毛玻璃来自 demo 位图"
-                                      at:NSMakeRect(L, 972, RW, 16) bold:NO];
+                                      at:NSMakeRect(L, 998, RW, 16) bold:NO];
     themeHint.textColor = QIInk3();
     [root addSubview:themeHint];
 
@@ -892,9 +974,11 @@ static CGFloat QISettingsContentHeight(void) {
     // 输入框不与 root 的「获取最新值」分隔线（y=190）重叠。
     // v1.8.5：第 9 源 Qoder 国际版再上移 26pt（672/644 → 698/670），body 686→712、
     // root 1002→1028、背景样式区 971/967/946 → 997/993/972，底部不变。
+    // v1.9.0：第 10 源 TeleAgent 再上移 26pt（698/670 → 724/696），body 712→738、
+    // root 1028→1054、背景样式区 997/993/972 → 1023/1019/998，底部不变。
     [body addSubview:[self label:@"显示来源（顺序可在看板中拖拽调整）"
-                              at:NSMakeRect(L, 698, RW, 20) bold:YES]];
-    CGFloat y = 670;
+                              at:NSMakeRect(L, 724, RW, 20) bold:YES]];
+    CGFloat y = 696;
     for (QIProvider *p in [QIStore shared].providers) {
         NSButton *cb = [[NSButton alloc] initWithFrame:NSMakeRect(28, y, 200, 22)];
         cb.buttonType = NSButtonTypeSwitch;
@@ -1095,10 +1179,10 @@ static CGFloat QISettingsContentHeight(void) {
 /// 不重建窗口、不重启 App、不新增定时器；面板收起时只是等下次展开再画。
 - (void)changeBackgroundStyle:(NSPopUpButton *)sender {
     NSInteger i = sender.indexOfSelectedItem;
-    if (i < 0 || i > 2) return;
+    if (i < 0 || i > 3) return;
     QISetBackgroundStyle((QIBackgroundStyle)i);
     [_panelView setNeedsDisplay:YES];
-    NSArray *names = @[@"经典纯黑", @"深色磨砂", @"毛玻璃"];
+    NSArray *names = @[@"经典纯黑", @"深色磨砂", @"毛玻璃", @"EVA 主题"];
     _settingsNote.stringValue = [NSString stringWithFormat:
                                  @"背景样式已切换为「%@」，看板立即生效。", names[i]];
 }

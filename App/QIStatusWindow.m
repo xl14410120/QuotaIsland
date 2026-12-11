@@ -8,11 +8,11 @@ static CGFloat const kWinW = 340.0;
 // 来源行）整体上移 26，底部按钮与复选框保持原位。
 // v1.6.7 第 5 源 TRAE CN：286 → 312；v1.7.0 第 6 源 QuWork：312 → 338；
 // v1.8.1 第 7 源 MiniMax：338 → 364；v1.8.4 第 8 源 MonkeyCode：364 → 390；
-// v1.8.5 第 9 源 Qoder 国际版：390 → 416
+// v1.8.5 第 9 源 Qoder 国际版：390 → 416；v1.9.0 第 10 源 TeleAgent：416 → 442
 // （上部整体上移 26，底部按钮保持原位）。
-static CGFloat const kWinH = 416.0;
+static CGFloat const kWinH = 442.0;
 static CGFloat const kL = 20.0;
-static NSUInteger const kSourceRows = 9;
+static NSUInteger const kSourceRows = 10;
 
 @interface QIStatusWindow () <NSWindowDelegate> {
     NSWindow *_window;
@@ -72,19 +72,19 @@ static NSUInteger const kSourceRows = 9;
 
     NSColor *ink = QIColor(0x2C, 0x2C, 0x2A, 1);
     [root addSubview:[self label:@"AI 额度看板"
-                           frame:NSMakeRect(kL, 378, kWinW - 2 * kL, 24)
+                           frame:NSMakeRect(kL, 404, kWinW - 2 * kL, 24)
                             size:15 bold:YES color:ink align:NSTextAlignmentLeft]];
     _statusLabel = [self label:@"正在同步…"
-                         frame:NSMakeRect(kL, 356, kWinW - 2 * kL, 18)
+                         frame:NSMakeRect(kL, 382, kWinW - 2 * kL, 18)
                           size:11 bold:NO color:QIInk3() align:NSTextAlignmentLeft];
     [root addSubview:_statusLabel];
-    [root addSubview:[self ruleAtY:346]];
+    [root addSubview:[self ruleAtY:372]];
 
     _nameLabels = [NSMutableArray array];
     _valueLabels = [NSMutableArray array];
     _dots = [NSMutableArray array];
     for (NSUInteger i = 0; i < kSourceRows; i++) {
-        CGFloat y = 316 - i * 26;
+        CGFloat y = 342 - i * 26;
         NSView *dot = [[NSView alloc] initWithFrame:NSMakeRect(kL, y + 6, 8, 8)];
         dot.wantsLayer = YES;
         dot.layer.cornerRadius = 4;
@@ -135,7 +135,7 @@ static NSUInteger const kSourceRows = 9;
 }
 
 /// v1.5.7：状态小窗关闭后压到 1x1，归还 340x364 @2x 的 Retina 后备存储；
-/// 窗口对象仍复用，不触碰 releasedWhenClosed，避免野指针（v1.8.5：340x416 @2x）。
+/// 窗口对象仍复用，不触碰 releasedWhenClosed，避免野指针（v1.9.0：340x442 @2x）。
 - (void)windowWillClose:(NSNotification *)notification {
     if (notification.object != _window) return;
     __weak NSWindow *weakWindow = _window;
