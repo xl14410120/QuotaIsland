@@ -64,6 +64,7 @@ dist/
 # README 展示用的看板截图（已脱敏：账号字段已遮盖，只保留积分数值与临期）
 !docs/screenshots/dashboard-page-1.jpg
 !docs/screenshots/dashboard-page-2.jpg
+!docs/screenshots/eva-theme.jpg
 
 # 个人文档 / 日志 / 工作记忆
 *.docx
