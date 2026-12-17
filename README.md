@@ -2,7 +2,7 @@
 
 macOS 菜单栏应用，把 10 个 AI 编码工具的剩余额度/积分汇总到一个常驻看板里。纯 Objective-C + AppKit 自绘，无 WebView、无第三方运行时依赖。
 
-当前版本 v1.9.0（build 197）。实测常驻内存 footprint 约 47 MB、RSS 约 33 MB，30 秒 CPU 增量约 0.0005 秒。内存和 CPU 占用不随皮肤切换显著变化。
+当前版本 v1.9.1（build 198）。实测常驻内存 footprint 约 47 MB、RSS 约 33 MB，30 秒 CPU 增量约 0.0005 秒。内存和 CPU 占用不随皮肤切换显著变化。
 
 ## 它做什么
 
@@ -118,6 +118,8 @@ MiniMax 签名盐也支持用环境变量 `QI_MINIMAX_SIGN_SALT` 注入（供 CI
 构建产物内置多个探针，用环境变量触发，便于定位某个来源的取数问题：
 
 ```bash
+QI_PROBE=trae          dist/QuotaIsland.app/Contents/MacOS/QuotaIsland
+QI_PROBE=traeedge      dist/QuotaIsland.app/Contents/MacOS/QuotaIsland
 QI_PROBE=teleagent     dist/QuotaIsland.app/Contents/MacOS/QuotaIsland
 QI_PROBE=teleagentedge dist/QuotaIsland.app/Contents/MacOS/QuotaIsland
 QI_PROBE=latest        dist/QuotaIsland.app/Contents/MacOS/QuotaIsland
@@ -125,7 +127,7 @@ QI_PROBE=latest        dist/QuotaIsland.app/Contents/MacOS/QuotaIsland
 
 常用探针：
 
-- 取数类：`latest`、`teleagent`、`teleagentedge`、`minimax`、`mmrefresh`、`trae`、`monkeycode`、`qoder`、`qoderintl`、`qoderedge`、`wbhealth`
+- 取数类：`latest`、`teleagent`、`teleagentedge`、`minimax`、`mmrefresh`、`trae`、`traeedge`、`monkeycode`、`qoder`、`qoderintl`、`qoderedge`、`wbhealth`
 - 界面类：`scroll`、`settings`、`glass`、`theme`、`nearexp`、`close`
 - 路由类：`qoderlogin`；恢复链接只验路由，不实际打开浏览器
 

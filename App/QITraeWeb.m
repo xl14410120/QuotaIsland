@@ -291,22 +291,59 @@ static NSDictionary *_Nullable QITWRequest(NSString *kind, NSString *credential,
             : QITWError(@"未取到 TRAE 积分");
         return nil;
     }
+    // v1.9.1：纯解析钩子。指向一个 JSON 文件时只读该文件走同一段解析逻辑，
+    // 不联网、不碰 Cookie，供 traeedge 探针覆盖归零/字段缺失/负值边界。
+    NSString *fixture = NSProcessInfo.processInfo.environment[@"QI_TRAE_FIXTURE"];
+    if (fixture.length) {
+        NSData *fd = [NSData dataWithContentsOfFile:fixture];
+        NSDictionary *fj = [NSJSONSerialization JSONObjectWithData:fd options:0 error:NULL];
+        if (![fj isKindOfClass:NSDictionary.class]) {
+            if (error) *error = QITWError(@"fixture 无法解析");
+            return nil;
+        }
+        j = fj;
+        cookieExpiry = nil; usedKind = @"fixture";
+    }
     NSDictionary *sum = j[@"usage_summary"];
     NSArray *packs = j[@"user_entitlement_pack_list"];
+    // 脱敏诊断：只打印聚合字段的类型与数值，不输出 Cookie / token / 账号信息。
+    if (getenv("QI_DUMP_TRAE")) {
+        id ta = sum[@"total_amount"], ca = sum[@"consumed_amount"], tb = j[@"total_balance"];
+        printf("[trae raw] usage_summary=%s total_amount=%s(%s) consumed_amount=%s(%s) total_balance=%s(%s) ratio=%s packs=%lu\n",
+               [sum isKindOfClass:NSDictionary.class] ? "DICT" : "NON-DICT",
+               [[ta class] description].UTF8String ?: "-", [[ta description] UTF8String] ?: "-",
+               [[ca class] description].UTF8String ?: "-", [[ca description] UTF8String] ?: "-",
+               [[tb class] description].UTF8String ?: "-", [[tb description] UTF8String] ?: "-",
+               [[sum[@"consumption_ratio"] description] UTF8String] ?: "-",
+               (unsigned long)([packs isKindOfClass:NSArray.class] ? packs.count : 0));
+        printf("[trae raw] usage_summary_keys=%s\n",
+               [[[sum allKeys] sortedArrayUsingSelector:@selector(compare:)] description].UTF8String ?: "-");
+        fflush(stdout);
+    }
     if (![sum isKindOfClass:NSDictionary.class] || ![packs isKindOfClass:NSArray.class]) {
         if (error) *error = QITWError(@"接口返回缺少积分字段");
         return nil;
     }
-    // v1.7.2：字段改名 / 返回 null 时全取 0，旧校验虽挡住 total<=0，但仍可能
-    // 把 consumed/remaining 的缺失当 0 写进维度。先确认聚合字段真实存在。
+    // v1.7.2：先确认聚合字段真实存在，避免字段改名 / null 时把缺失当 0 写进维度。
+    // v1.9.1：官网余额耗尽后顶层 total_balance 会整个消失（实测 total=3400 /
+    // consumed=3400 / ratio=1 时该键不存在）。此时用 total-consumed 推导余额，
+    // 不是把缺失当 0 —— 推导值由两个真实字段交叉验证，且必须满足闭合与非负。
+    // 只有 total_balance 缺失（nil / NSNull）才走推导；字段存在但类型非法仍拒绝。
+    id balanceRaw = j[@"total_balance"];
+    BOOL balanceMissing = (balanceRaw == nil || [balanceRaw isKindOfClass:NSNull.class]);
     if (!QIHasNumber(sum[@"total_amount"]) || !QIHasNumber(sum[@"consumed_amount"]) ||
-        !QIHasNumber(j[@"total_balance"])) {
+        (!balanceMissing && !QIHasNumber(balanceRaw))) {
         if (error) *error = QITWError(@"接口积分字段缺失 · 拒绝写入");
         return nil;
     }
     double total = QIDouble(sum[@"total_amount"]);
     double consumed = QIDouble(sum[@"consumed_amount"]);
-    double remaining = QIDouble(j[@"total_balance"]);
+    // 推导值必须非负；consumed > total 属异常，拒绝而不是显示负余额。
+    if (balanceMissing && consumed > total) {
+        if (error) *error = QITWError(@"已用大于发放 · 拒绝写入");
+        return nil;
+    }
+    double remaining = balanceMissing ? (total - consumed) : QIDouble(balanceRaw);
     double ratio = QIDouble(sum[@"consumption_ratio"]) * 100.0;
     // 文档 §2.2：服务端聚合值与逐包相加可能有 0.0x 浮点差，故只校验聚合三项自身闭合，
     // 容差放宽到 0.5，不拿逐包之和去反推总额。
@@ -376,6 +413,7 @@ static NSDictionary *_Nullable QITWRequest(NSString *kind, NSString *credential,
     return @{ @"ok": @YES,
               @"total": @(total), @"remaining": @(remaining), @"consumed": @(consumed),
               @"ratio": @(ratio), @"packCount": @(packCount),
+              @"balanceDerived": @(balanceMissing),
               @"nearestExpiry": nearest ?: [NSNull null],
               @"nearestName": nearestName ?: @"",
               @"membership": membership ?: @"",

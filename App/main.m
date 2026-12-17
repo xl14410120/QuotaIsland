@@ -837,6 +837,60 @@ static int QIRunProbe(NSString *mode) {
         return (closed && layoutOK && tierOK && captionOK && stateOK) ? 0 : 1;
     }
 
+    // v1.9.1：TRAE 余额归零边界。官网在 total==consumed 时不再返回顶层
+    // total_balance；解析层必须用 total-consumed 推导 0，而不是拒绝写入。
+    // 全部走 QI_TRAE_FIXTURE 纯解析，不联网、不碰 Cookie。
+    if ([mode isEqualToString:@"traeedge"]) {
+        printf("=== v1.9.1 trae zero-balance parse edge probe ===\n");
+        NSString *(^runFixture)(NSDictionary *) = ^NSString *(NSDictionary *j) {
+            NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                              [NSString stringWithFormat:@"qi-trae-fixture-%u.json", (unsigned)arc4random()]];
+            NSData *d = [NSJSONSerialization dataWithJSONObject:j options:0 error:NULL];
+            [d writeToFile:path atomically:YES];
+            setenv("QI_TRAE_FIXTURE", path.UTF8String, 1);
+            NSError *e = nil;
+            NSDictionary *r = [QITraeWeb fetchCredits:&e];
+            unsetenv("QI_TRAE_FIXTURE");
+            [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+            if (!r) return [NSString stringWithFormat:@"REJECT:%@", e.localizedDescription ?: @"-"];
+            return [NSString stringWithFormat:@"OK:rem=%.2f:derived=%d:total=%.2f:used=%.2f",
+                    QIDouble(r[@"remaining"]), QIBoolValue(r[@"balanceDerived"]) ? 1 : 0,
+                    QIDouble(r[@"total"]), QIDouble(r[@"consumed"])];
+        };
+        NSDictionary *(^mkJ)(id, double, double, id) = ^(id bal, double total, double used, id ratio) {
+            NSMutableDictionary *j = [NSMutableDictionary dictionaryWithDictionary:@{
+                @"usage_summary": @{ @"total_amount": @(total), @"consumed_amount": @(used),
+                                     @"consumption_ratio": ratio },
+                @"user_entitlement_pack_list": @[],
+            }];
+            if (bal != nil) j[@"total_balance"] = bal;
+            return j;
+        };
+        // 1) 余额耗尽：total_balance 字段消失，应推导 0 并标记 derived。
+        NSString *r1 = runFixture(mkJ(nil, 3400, 3400, @1));
+        BOOL zeroOK = [r1 hasPrefix:@"OK:rem=0.00:derived=1"];
+        // 2) NSNull 也算缺失，同样推导。
+        NSString *r2 = runFixture(mkJ([NSNull null], 2600, 2600, @1));
+        BOOL nullOK = [r2 hasPrefix:@"OK:rem=0.00:derived=1"];
+        // 3) 字段正常时不得走推导，直接取原值。
+        NSString *r3 = runFixture(mkJ(@1546.7, 2600, 1053.3, @0.405));
+        BOOL normalOK = [r3 hasPrefix:@"OK:rem=1546.70:derived=0"];
+        // 4) 字段存在但类型非法（非数字字符串）必须拒绝。
+        NSString *r4 = runFixture(mkJ(@"abc", 2600, 1053.3, @0.405));
+        BOOL badTypeReject = [r4 hasPrefix:@"REJECT:"];
+        // 5) 已用大于发放，推导余额为负，必须拒绝。
+        NSString *r5 = runFixture(mkJ(nil, 2600, 3000, @1.15));
+        BOOL negativeReject = [r5 hasPrefix:@"REJECT:"];
+        printf("zero=%s(%s) null=%s(%s) normal=%s(%s) badType=%s negative=%s\n",
+               zeroOK?"OK":"BAD", r1.UTF8String,
+               nullOK?"OK":"BAD", r2.UTF8String,
+               normalOK?"OK":"BAD", r3.UTF8String,
+               badTypeReject?"OK":"BAD", negativeReject?"OK":"BAD");
+        BOOL allOK = zeroOK && nullOK && normalOK && badTypeReject && negativeReject;
+        printf("result=%s\n", allOK ? "PASS" : "FAIL");
+        return allOK ? 0 : 1;
+    }
+
     // v1.7.7：TRAE 会话一键恢复 —— 菜单入口 + 失效卡片点击 + 正常态 / 拖拽不误触。
     if ([mode isEqualToString:@"treelogin"]) {
         printf("=== trae relogin probe ===\n");
