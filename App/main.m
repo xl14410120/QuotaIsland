@@ -2223,12 +2223,37 @@ static int QIRunProbe(NSString *mode) {
         pData[@"phone"] = @"13800138000"; pUC[@"data"] = pData; priv[@"userCenter"] = pUC;
         NSDictionary *r6 = call(priv);
         BOOL privacyOK = r6 && ![[r6 description] containsString:@"13800138000"];
-        printf("string=%s pct=%s pkg=%s aggregate=%s numberReject=%s mismatchReject=%s sumReject=%s authReject=%s privacy=%s\n",
+        // v1.9.2：余额归零是合法状态，不得被 balance>0 硬校验判失败。
+        // 构造 余额="0" / pointsBalance=0 / usage_percent="0%" / 无有效包。
+        NSDictionary *(^zeroEnv)(NSString *, id) = ^(NSString *bal, id dBal) {
+            return @{
+                @"userCenter": @{ @"code":@200, @"data": @{
+                    @"current_points_balance":bal, @"plan_display_name":@"免费版",
+                    @"activities":@[@{ @"total_activity_points":@6300,
+                                       @"usage_percent":@"0%", @"expire_days":@0 }],
+                }},
+                @"detail": @{ @"code":@200, @"data": @{
+                    @"pointsBalance":dBal,
+                    @"groups":@[@{ @"active":@[@{ @"usedQuota":@6300, @"totalQuota":@6300,
+                                                  @"subItems":@[] }] }],
+                }},
+            };
+        };
+        NSDictionary *rz = call(zeroEnv(@"0", @0));
+        BOOL zeroOK = rz && fabs(QIDouble(rz[@"remaining"])) < 0.01 &&
+                      fabs(QIDouble(rz[@"remainPercent"])) < 0.01 &&
+                      fabs(QIDouble(rz[@"usedPercent"]) - 100) < 0.01 &&
+                      QIInteger(rz[@"packageCount"]) == 0;
+        // 余额为负仍必须拒绝。
+        BOOL negativeReject = call(zeroEnv(@"-1", @-1)) == nil;
+        printf("string=%s pct=%s pkg=%s aggregate=%s numberReject=%s mismatchReject=%s sumReject=%s authReject=%s privacy=%s zeroOK=%s negativeReject=%s\n",
                stringOK?"OK":"BAD", pctOK?"OK":"BAD", pkgOK?"OK":"BAD",
                aggregateOK?"OK":"BAD", numberReject?"OK":"BAD", mismatchReject?"OK":"BAD",
-               sumReject?"OK":"BAD", authReject?"OK":"BAD", privacyOK?"OK":"BAD");
+               sumReject?"OK":"BAD", authReject?"OK":"BAD", privacyOK?"OK":"BAD",
+               zeroOK?"OK":"BAD", negativeReject?"OK":"BAD");
         BOOL allOK = stringOK && pctOK && pkgOK && aggregateOK && numberReject &&
-                     mismatchReject && sumReject && authReject && privacyOK;
+                     mismatchReject && sumReject && authReject && privacyOK &&
+                     zeroOK && negativeReject;
         printf("result=%s\n", allOK ? "PASS" : "FAIL");
         return allOK ? 0 : 6;
     }
@@ -2266,6 +2291,53 @@ static int QIRunProbe(NSString *mode) {
         BOOL allOK = has && valueOK && labelOK && nearCarry && noExpiry && noteOK && stateOK;
         printf("result=%s\n", allOK ? "PASS" : "FAIL");
         return allOK ? 0 : 4;
+    }
+
+    // v1.9.2：Qoder 国际版 SDK 兜底零余额边界。官网通道注入失效，SDK 输出用
+    // fixture 替换，验证余额归零显示 0 而不是「额度字段缺失」，负值仍拒绝。
+    if ([mode isEqualToString:@"qoderintlzero"]) {
+        printf("=== v1.9.2 qoder intl SDK zero-balance probe ===\n");
+        NSDictionary *(^sdkJSON)(double, double) = ^(double rem, double total) {
+            return @{
+                @"ok": @YES,
+                @"plan": @{ @"status":@"ok", @"remaining":@(rem), @"total":@(total) },
+                @"addOn": @{ @"status":@"unavailable" },
+                @"org": @{ @"status":@"unavailable" },
+                @"availableRemaining": @(rem),
+            };
+        };
+        QIProvider *(^runSDK)(double, double) = ^QIProvider *(double rem, double total) {
+            NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                              [NSString stringWithFormat:@"qi-qi-sdk-%u.json", (unsigned)arc4random()]];
+            NSData *d = [NSJSONSerialization dataWithJSONObject:sdkJSON(rem, total) options:0 error:NULL];
+            [d writeToFile:path atomically:YES];
+            setenv("QI_QODERINTL_SDK_FIXTURE", path.UTF8String, 1);
+            setenv("QI_TEST_QODER_INTL_WEB_FAIL", "1", 1);
+            QIStore *s = [QIStore shared];
+            [s refreshAllBlocking];
+            unsetenv("QI_TEST_QODER_INTL_WEB_FAIL");
+            unsetenv("QI_QODERINTL_SDK_FIXTURE");
+            [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+            QIProvider *ip = nil;
+            for (QIProvider *x in s.activeProviders)
+                if ([x.identifier isEqualToString:@"qoder-intl"]) { ip = x; break; }
+            return ip;
+        };
+        QIProvider *zero = runSDK(0, 1500);
+        BOOL hasZero = zero != nil;
+        NSString *zv = [zero.value stringByReplacingOccurrencesOfString:@"," withString:@""];
+        BOOL zeroOK = hasZero && zero.state != QIStateUnavailable &&
+                      fabs([zv doubleValue]) < 0.01 &&
+                      [zero.note rangeOfString:@"字段缺失"].location == NSNotFound &&
+                      [zero.note rangeOfString:@"字段异常"].location == NSNotFound;
+        // 负值拒绝由 qoderintlfail + QI_QODERINTL_SDK_FIXTURE 单独验证（进程隔离），
+        // 这里不复用共享单例连续刷新——负值拒绝后其他来源刷新会重写 provider 快照。
+        printf("zero=%s(value=%s state=%lu note=%s)\n",
+               zeroOK?"OK":"BAD", zv.UTF8String ?: "-", (unsigned long)(zero?zero.state:0),
+               zero.note.UTF8String ?: "-");
+        BOOL allOK = zeroOK;
+        printf("result=%s\n", allOK ? "PASS" : "FAIL");
+        return allOK ? 0 : 7;
     }
 
     // v1.8.9：全局「最近有效临期」——空包（remain=0）不算，取有余额的最早失效日。

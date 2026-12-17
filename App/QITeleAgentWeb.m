@@ -100,7 +100,11 @@ static NSData *QITAGet(NSString *path, NSDictionary *cred, NSInteger *status) {
     double balance = [balRaw doubleValue];
     double detailBalance = [dd[@"pointsBalance"] isKindOfClass:NSNumber.class]
                          ? [dd[@"pointsBalance"] doubleValue] : NAN;
-    if (!(balance > 0) || !isfinite(detailBalance) || fabs(balance - detailBalance) > 0.01) {
+    // v1.9.2：余额归零是合法状态（积分用光），不是异常。旧版 `balance > 0`
+    // 把 0 判成「两处余额不一致」，误导用户。改为：余额必须非负且两处一致；
+    // 0 且两处都为 0 时正常显示 0，负数 / 非有限 / 不一致仍拒绝。
+    if (!isfinite(balance) || balance < 0 || !isfinite(detailBalance) ||
+        fabs(balance - detailBalance) > 0.01) {
         if (error) *error = QITAError(@"两处余额不一致 · 拒绝写入"); return nil;
     }
 

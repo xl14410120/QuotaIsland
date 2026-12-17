@@ -2279,6 +2279,14 @@ static NSString *QIDateTextForQoderIntl(NSDate *d) {
     NSString *node = QIResolveNodePath();
     if (!node) { QIMarkUnavailable(p, @"未找到 node · 可在设置中指定路径"); return NO; }
     NSDictionary *run = QIQoderRunTask(node, script, QIQoderTaskTimeout());
+    // v1.9.2：纯解析钩子。指向 JSON 文件时用文件内容替换 SDK 输出，
+    // 不跑子进程，供 qoderintlfail 探针覆盖归零 / 负值边界。
+    NSString *sdkFixture = NSProcessInfo.processInfo.environment[@"QI_QODERINTL_SDK_FIXTURE"];
+    if (sdkFixture.length) {
+        NSData *fd = [NSData dataWithContentsOfFile:sdkFixture];
+        // run 是子进程结果包装：SDK 输出在 run[@"out"]，不是 run 本身。
+        if (fd.length) run = @{ @"out": fd };
+    }
     QIQoderDiag(run, @"intl1");
     if ([run[@"reason"] length] && QIBoolValue(run[@"transient"])) {
         run = QIQoderRunTask(node, script, QIQoderTaskTimeout());
@@ -2305,9 +2313,11 @@ static NSString *QIDateTextForQoderIntl(NSDate *d) {
     double oTot = orgOK ? QIDouble(org[@"total"]) : 0;
     double available = QIDouble(root[@"availableRemaining"]);
     double sumRem = pRem + aRem + oRem, sumTot = pTot + aTot + oTot;
-    // v1.8.10：主数值必须与各桶剩余闭合；无正余额时拒绝写入，绝不显示 0 冒充。
-    if (!(available > 0) || fabs(available - sumRem) > 1e-6) {
-        QIMarkUnavailable(p, @"Qoder 国际版额度字段缺失 · 拒绝写入"); return NO;
+    // v1.8.10：主数值必须与各桶剩余闭合。
+    // v1.9.2：余额归零是合法状态（额度用完），旧版 `available > 0` 把 0 判成
+    // 「字段缺失」误报不可用。改为非负即可，负数 / 不闭合仍拒绝。
+    if (!isfinite(available) || available < 0 || fabs(available - sumRem) > 1e-6) {
+        QIMarkUnavailable(p, @"Qoder 国际版额度数值异常 · 拒绝写入"); return NO;
     }
     p.value = QIFormat(available, 0);
     p.unit = @"Credits";
